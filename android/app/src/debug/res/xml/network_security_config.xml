@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Variante debug (sustituye a la de main solo aquí): el certificado local de la API (npm run certs)
+     solo se acepta para localhost, que es adonde llega "adb reverse". El resto del tráfico (clima,
+     futuro Firebase...) sigue usando únicamente los certificados del sistema. Release nunca referencia
+     ese recurso. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">localhost</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/api_local_cert" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

@@ -4,11 +4,14 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
-import { createApiServer, sanitizeTask } from './server.mjs';
+import { crearCertificado } from '../scripts/generar-certificados.mjs';
+import { createApiHandler, createApiHttpsServer, createApiServer, sanitizeTask } from './server.mjs';
 
 const APP_ORIGIN = 'http://localhost:4200';
 const newKey = () => randomBytes(32).toString('base64');
@@ -217,6 +220,138 @@ describe('TaskList API', () => {
       assert.equal(body.tasks[0].id, 7);
     } finally {
       instance.close();
+    }
+  });
+});
+
+describe('TaskList API por HTTPS', () => {
+  const HTTPS_ORIGIN = 'https://localhost'; // origen de la app dentro de Capacitor Android
+  let tlsDir;
+  let cert;
+  let key;
+  let httpServer;
+  let httpsServer;
+  let httpUrl;
+  let httpsBase;
+
+  /** fetch por HTTPS verificando el certificado temporal (nada de rejectUnauthorized: false) */
+  function secure(path, { method = 'GET', headers = {}, body } = {}) {
+    return new Promise((resolveRequest, reject) => {
+      const req = httpsRequest(`${httpsBase}${path}`, { method, headers, ca: cert }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolveRequest({ status: res.statusCode, headers: res.headers, json: () => JSON.parse(text) });
+        });
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+  }
+
+  before(async () => {
+    tlsDir = await mkdtemp(join(tmpdir(), 'tasklist-tls-'));
+    const pems = await crearCertificado();
+    cert = pems.cert;
+    key = pems.key;
+    // Un solo manejador para los dos servidores, como en npm run api
+    const handler = createApiHandler({ dbPath: join(tlsDir, 'db.json'), log: () => undefined });
+    httpServer = createHttpServer(handler);
+    httpsServer = createApiHttpsServer(handler, pems);
+    await Promise.all([
+      new Promise((done) => httpServer.listen(0, done)),
+      new Promise((done) => httpsServer.listen(0, done)),
+    ]);
+    httpUrl = `http://localhost:${httpServer.address().port}/api`;
+    httpsBase = `https://localhost:${httpsServer.address().port}/api`;
+  });
+
+  after(async () => {
+    httpServer.close();
+    httpsServer.close();
+    await rm(tlsDir, { recursive: true, force: true });
+  });
+
+  it('GET /api/health responde ok por HTTPS', async () => {
+    const response = await secure('/health');
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.json(), { ok: true });
+  });
+
+  it('CORS por HTTPS: acepta https://localhost y rechaza otros orígenes', async () => {
+    const allowed = await secure('/health', { headers: { Origin: HTTPS_ORIGIN } });
+    assert.equal(allowed.headers['access-control-allow-origin'], HTTPS_ORIGIN);
+    const other = await secure('/health', { headers: { Origin: 'https://sitio-malicioso.example' } });
+    assert.equal(other.headers['access-control-allow-origin'], undefined);
+  });
+
+  it('rechaza un cliente que no confía en el certificado', async () => {
+    await assert.rejects(
+      new Promise((resolveRequest, reject) => {
+        const req = httpsRequest(`${httpsBase}/health`, resolveRequest);
+        req.on('error', reject);
+        req.end();
+      }),
+      /self-signed|SELF_SIGNED|unable to verify/i,
+    );
+  });
+
+  it('HTTP y HTTPS comparten estado: lo escrito por uno lo lee el otro', async () => {
+    const key = newKey();
+    const headers = auth('compartido', key);
+    // Se escribe por HTTP...
+    await fetch(`${httpUrl}/tasks`, { headers });
+    const saved = await put('compartido', key, { tasks: [task(1)] }, 0, httpUrl);
+    assert.equal(saved.status, 200);
+    // ...y se lee por HTTPS
+    const read = await secure('/tasks', { headers });
+    assert.equal(read.json().tasks[0].id, 1);
+    // Se escribe por HTTPS (con la versión nueva) y se lee por HTTP
+    const written = await secure('/tasks', {
+      method: 'PUT',
+      headers: { ...headers, 'Content-Type': 'application/json', 'If-Match': '"1"' },
+      body: JSON.stringify({ tasks: [task(1), task(2)] }),
+    });
+    assert.equal(written.status, 200);
+    const back = await (await fetch(`${httpUrl}/tasks`, { headers })).json();
+    assert.deepEqual(
+      back.tasks.map((t) => t.id),
+      [1, 2],
+    );
+    assert.equal(back.version, 2);
+  });
+
+  it('el límite de peticiones (429) se comparte entre HTTP y HTTPS', async () => {
+    const handler = createApiHandler({
+      dbPath: join(tlsDir, 'limite.json'),
+      log: () => undefined,
+      rateLimit: { windowMs: 60_000, max: 3 },
+    });
+    const http = createHttpServer(handler);
+    const https = createApiHttpsServer(handler, { cert, key });
+    await Promise.all([
+      new Promise((done) => http.listen(0, '127.0.0.1', done)),
+      new Promise((done) => https.listen(0, '127.0.0.1', done)),
+    ]);
+    try {
+      const viaHttps = () =>
+        new Promise((resolveRequest, reject) => {
+          const req = httpsRequest(`https://127.0.0.1:${https.address().port}/api/health`, { ca: cert }, (res) => {
+            res.resume();
+            resolveRequest(res.statusCode);
+          });
+          req.on('error', reject);
+          req.end();
+        });
+      const viaHttp = async () => (await fetch(`http://127.0.0.1:${http.address().port}/api/health`)).status;
+      // 2 por HTTP + 1 por HTTPS agotan el límite de 3: la siguiente, por cualquiera de los dos, es 429
+      assert.deepEqual([await viaHttp(), await viaHttp(), await viaHttps()], [200, 200, 200]);
+      assert.equal(await viaHttps(), 429);
+      assert.equal(await viaHttp(), 429);
+    } finally {
+      http.close();
+      https.close();
     }
   });
 });

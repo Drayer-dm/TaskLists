@@ -7,6 +7,14 @@ const config: CapacitorConfig = {
   appName: 'EVA_02_Drayer_Duran',
   // Carpeta que genera `ng build` / `ionic build` y que Capacitor copia a la app nativa
   webDir: 'www',
+  android: {
+    // Debe coincidir con `Chrome >=119` de .browserslistrc
+    minWebViewVersion: 119,
+  },
+  server: {
+    // Se muestra si el WebView es más antiguo que minWebViewVersion o si falla la carga principal
+    errorPath: 'assets/webview-desactualizado.html',
+  },
 };
 
 export default config;

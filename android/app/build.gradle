@@ -52,3 +52,16 @@ try {
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
 }
+
+// La variante debug confía en el certificado local de la API (res/raw/api_local_cert.crt, ignorado por git).
+// Sin él, aapt falla con un error críptico: se avisa antes. No afecta a release.
+def apiLocalCert = file('src/debug/res/raw/api_local_cert.crt')
+tasks.configureEach { task ->
+    if (task.name == 'preDebugBuild') {
+        task.doFirst {
+            if (!apiLocalCert.exists()) {
+                throw new GradleException('Falta el certificado local de la API: ejecuta npm run certs')
+            }
+        }
+    }
+}

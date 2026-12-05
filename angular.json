@@ -108,6 +108,7 @@
               "src/**/*.ts",
               "src/**/*.html",
               "e2e/**/*.ts",
+              "e2e-android/**/*.ts",
               "playwright.config.ts"
             ]
           }

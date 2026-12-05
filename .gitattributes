@@ -1,0 +1,7 @@
+# Saltos de línea LF en el repo y en disco, también en Windows (core.autocrlf=true).
+# Prettier exige LF y los scripts de shell (gradlew) fallan con CRLF.
+* text=auto eol=lf
+
+# Los scripts de Windows se guardan y se sacan tal cual (CRLF).
+*.bat -text
+*.cmd -text

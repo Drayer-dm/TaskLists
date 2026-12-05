@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'sha256-qMni6Hn2At5kjM74oacmCw3jvHgkZGNU7fPgEnN1Eik='; base-uri 'none'; form-action 'none'"
+    />
+    <title>TaskList no puede abrirse en este dispositivo</title>
+    <!-- Icono propio: evita que el WebView pida /favicon.ico (no existe y la CSP lo bloquearía) -->
+    <link rel="icon" type="image/png" href="icon/favicon.png" />
+    <style>
+      /* Página autónoma: valores copiados de src/theme/variables.scss. Sin nesting ni recursos externos (Chromium 60+). */
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        background: #f6f4ee;
+        color: #111111;
+        font-family: 'Century Gothic', 'Avenir Next', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        line-height: 1.5;
+      }
+      main {
+        box-sizing: border-box;
+        max-width: 560px;
+        margin: 0 auto;
+        padding: 40px 24px;
+      }
+      .etiqueta {
+        margin: 0 0 12px;
+        font-size: 12px;
+        letter-spacing: 0.28em;
+        text-transform: uppercase;
+        color: #333333;
+      }
+      h1 {
+        margin: 0 0 24px;
+        font-size: 26px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        line-height: 1.25;
+      }
+      h2 {
+        margin: 24px 0 8px;
+        font-size: 16px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      p,
+      li {
+        margin: 0 0 12px;
+        font-size: 16px;
+        color: #333333;
+      }
+      ol {
+        margin: 0 0 12px;
+        padding-left: 24px;
+      }
+      .version {
+        display: none;
+        margin: 16px 0 0;
+        padding: 12px 16px;
+        background: #e6e1d7;
+        border: 1px solid #beb8ad;
+        border-radius: 12px;
+        color: #111111;
+      }
+      .boton {
+        display: inline-block;
+        margin: 16px 0 24px;
+        padding: 14px 28px;
+        background: #111111;
+        color: #f6f4ee;
+        border-radius: 999px;
+        font-size: 16px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .boton:focus {
+        outline: 3px solid #777777;
+        outline-offset: 3px;
+      }
+      .nota {
+        padding-top: 16px;
+        border-top: 1px solid #beb8ad;
+        font-size: 14px;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #111111;
+          color: #f6f4ee;
+        }
+        .etiqueta,
+        p,
+        li {
+          color: #e6e1d7;
+        }
+        .version {
+          background: #333333;
+          border-color: #777777;
+          color: #f6f4ee;
+        }
+        .boton {
+          background: #f6f4ee;
+          color: #111111;
+        }
+        .nota {
+          border-top-color: #333333;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="etiqueta">TaskList</p>
+      <h1>TaskList no puede abrirse en este dispositivo</h1>
+      <p>
+        La causa más probable es que el componente <strong>Android System WebView</strong> está desactualizado. La app
+        necesita la versión <strong>119 o superior</strong>.
+      </p>
+      <p id="version" class="version"></p>
+
+      <h2>Cómo resolverlo</h2>
+      <ol>
+        <li>Abre Play Store.</li>
+        <li>Busca «Android System WebView».</li>
+        <li>Pulsa «Actualizar».</li>
+        <li>Vuelve a abrir TaskList.</li>
+      </ol>
+
+      <a class="boton" href="https://play.google.com/store/apps/details?id=com.google.android.webview"
+        >Abrir en Google Play</a
+      >
+
+      <p class="nota">Si el WebView ya está al día, cierra la app por completo y vuelve a abrirla.</p>
+    </main>
+    <script>
+      (function () {
+        var m = /Chrome\/(\d+)/.exec(navigator.userAgent);
+        var el = document.getElementById('version');
+        if (m && el) {
+          el.textContent = 'Versión de WebView detectada: ' + m[1];
+          el.style.display = 'block';
+        }
+      })();
+    </script>
+  </body>
+</html>

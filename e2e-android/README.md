@@ -1,0 +1,83 @@
+# Pruebas e2e en emulador Android (Appium + WebdriverIO)
+
+Prueban la app **compilada** (APK) dentro de un emulador. La app es híbrida: la interfaz es web (WebView) y los
+permisos son diálogos nativos de Android, así que cada prueba cambia entre el contexto `WEBVIEW_io.ionic.starter` y
+`NATIVE_APP`.
+
+## Requisitos previos
+
+- Node 26, Appium 4 global (`appium` en el PATH) con el driver `uiautomator2`.
+- Variables de entorno: `ANDROID_HOME` (SDK), `ANDROID_AVD_HOME` y `JAVA_HOME` (JDK 21).
+- Emuladores creados: `Medium_Phone_API_37.0`, `Tablet_API_34` y `Pixel_4_API_30`.
+- Certificado local de la API (una vez por PC): `npm run certs`. Crea `certs/` y la copia pública que el APK de debug
+  incluye en `android/app/src/debug/res/raw/`. Sin él, `assembleDebug` falla con "Falta el certificado local de la API".
+- APK de depuración compilado (después de `npm run certs`):
+  ```bash
+  npm run build && npx cap sync android && (cd android && ./gradlew assembleDebug)
+  ```
+  Se usa `android/app/build/outputs/apk/debug/app-debug.apk`.
+- **WebView 119 o superior** en el emulador (la app lo exige). Hoy solo `Medium_Phone_API_37.0` lo cumple; el de la API 34
+  (WebView 113) y el de la API 30 (WebView 83) necesitan actualizar el WebView antes.
+- Nunca dos emuladores a la vez (15,6 GB de RAM). `run-all.mjs` se niega a empezar si hay otro AVD encendido.
+
+## Cómo ejecutar (siempre desde la raíz del repo)
+
+```bash
+npm run test:android                       # los 3 emuladores, en serie, con tabla de resultados
+npm run test:android -- Tablet_API_34      # solo los AVD indicados
+npm run test:android:one                   # un AVD (por defecto Medium_Phone_API_37.0)
+```
+
+Para elegir el AVD con `test:android:one`:
+
+```powershell
+$env:AVD = 'Tablet_API_34'; npm run test:android:one      # PowerShell
+```
+
+```bash
+AVD=Tablet_API_34 npm run test:android:one                # Linux / Git Bash
+```
+
+`npm run typecheck:android` comprueba los tipos (también lo ejecuta `npm run lint`).
+
+Qué hace `wdio.conf.ts` solo:
+
+- Levanta Appium (`command: 'appium'`) con **solo** `--allow-insecure=uiautomator2:chromedriver_autodownload`, para que
+  Appium descargue el chromedriver que corresponde a la versión de WebView de cada emulador.
+- Levanta la API (`node api/server.mjs`: HTTP en 3000 y HTTPS en 3443, base de datos temporal) si no responde ya, y la
+  apaga al final solo si la levantó él. Comprueba que el HTTPS responde (verificando el certificado) y, si faltan los
+  certificados, falla pidiendo `npm run certs`.
+- Hace `adb reverse tcp:3443 tcp:3443` antes de cada spec: la app habla con `https://localhost:3443/api` (Android
+  bloquea el HTTP sin cifrar). El puerto 3000 ya no se redirige.
+- Cada spec reinstala la app (`fullReset`) y no concede permisos de antemano.
+- Los logs van a `e2e-android/logs/` (ignorado por git).
+
+## Qué cubre cada spec (`specs/`)
+
+| Spec                       | Qué comprueba                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------ |
+| `smoke.e2e.ts`             | La app arranca, existe el contexto WEBVIEW y se ve el login.                               |
+| `auth.e2e.ts`              | Crea una cuenta con usuario único y llega a la lista de tareas.                            |
+| `gps.e2e.ts`               | Ubicación simulada (Santiago), explicación de la app, permiso nativo "mientras se usa", la tarea muestra la ubicación. |
+| `permiso-denegado.e2e.ts`  | Explicación de la app, permiso nativo "Denegar", la tarea se crea sin ubicación.           |
+| `sin-conexion.e2e.ts`      | Sin red (`svc wifi/data disable`) la tarea queda en local; al volver la red, "Sincronizado". |
+| `camara.e2e.ts`            | `it.skip` (ver "Qué falta").                                                               |
+
+## Helpers (`helpers/`)
+
+- `context.ts`: `switchToWebview()` y `switchToNative()`.
+- `permisos.ts`: `permitir()`, `permitirSoloEstaVez()` y `denegar()`; tabla de `resource-id` por versión de Android.
+- `auth.ts`: `registerAndLogin()` y `login()`. **Es el único archivo que conoce el login**: en la fase 2 el login pasará a
+  Firebase Authentication y solo habrá que cambiar este archivo.
+- `gps.ts`: `setLocation()` (Appium `setGeoLocation`, con `adb emu geo fix` de respaldo).
+- `tareas.ts`: agregar tarea, ventana de explicación de permiso, fila de tarea.
+- `adb.ts` y `api.ts`: llamadas a `adb` y ciclo de vida de la API.
+
+## Qué falta
+
+- **Cámara**: la app de cámara del sistema cambia de interfaz según la versión de Android; hay que mapear cada una.
+- Verificar los `resource-id` de los permisos en Android 17 (API 37); hoy se suponen iguales a los de Android 11-14.
+- Dejar listos los WebView de la API 34 y la API 30 (actualizar a 119 o más).
+- `sin-conexion.e2e.ts` es la prueba más frágil: depende de que el emulador informe bien el corte de red. Si falla de
+  forma intermitente, pasarla a `describe.skip`.
+- Página de permisos (`/permisos`) y segunda denegación ("Denegar y no volver a preguntar"): sin cubrir.

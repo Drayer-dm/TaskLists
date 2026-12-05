@@ -6,7 +6,8 @@ export const environment = {
   production: false,
   /**
    * API propia de sincronización (carpeta api/, se levanta con `npm run api`).
-   * En un celular conectado a la misma red, cambiar localhost por la IP del PC.
+   * Solo para el navegador del PC: la API escucha únicamente en loopback. El APK usa environment.prod.ts
+   * (HTTPS en el 3443, que el emulador alcanza con `adb reverse`), no una IP de la red.
    */
   apiUrl: 'http://localhost:3000/api',
 };

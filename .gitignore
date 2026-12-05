@@ -77,3 +77,16 @@ Thumbs.db
 
 # Base de datos local de la API de sincronización (npm run api)
 /api/data/
+
+# Pruebas e2e en emulador Android (WebdriverIO + Appium)
+/e2e-android/logs/
+/e2e-android/.wdio-*/
+/e2e-android/screenshots/
+wdio-*.log
+appium*.log
+
+# Certificado local de la API (npm run certs): cada PC genera el suyo
+/certs/
+*.key
+*.pem
+/android/app/src/debug/res/raw/api_local_cert.crt

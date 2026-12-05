@@ -1,6 +1,6 @@
 // TaskList API · servidor mínimo de sincronización (Node.js 20+, sin dependencias).
 //
-//   npm run api            → http://localhost:3000/api
+//   npm run api            → http://localhost:3000/api  (+ https://localhost:3443/api si hay certificado: npm run certs)
 //
 //   GET  /api/health       → { ok: true }
 //   GET  /api/tasks        → { tasks, deleted, version }        (requiere credenciales)
@@ -9,9 +9,11 @@
 // Credenciales: Authorization: Bearer <llave> + X-TaskList-User: <usuario>.
 // La llave la deriva la app desde la contraseña (PBKDF2); aquí sólo se guarda su
 // SHA-256. El primer contacto de un usuario lo registra (trust on first use).
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createPrivateKey, timingSafeEqual, X509Certificate } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -61,13 +63,19 @@ export function sanitizeTask(task) {
   if (location !== undefined) {
     const { latitude, longitude, accuracy } = location ?? {};
     const valid =
-      isNumber(latitude) && isNumber(longitude) && isNumber(accuracy) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 && accuracy >= 0;
+      isNumber(latitude) &&
+      isNumber(longitude) &&
+      isNumber(accuracy) &&
+      Math.abs(latitude) <= 90 &&
+      Math.abs(longitude) <= 180 &&
+      accuracy >= 0;
     if (!valid) return null;
     clean.location = { latitude, longitude, accuracy };
   }
   if (weather !== undefined) {
     const { temperature, code, description: text } = weather ?? {};
-    if (!isNumber(temperature) || !Number.isInteger(code) || typeof text !== 'string' || text.length > LIMITS.weather) return null;
+    if (!isNumber(temperature) || !Number.isInteger(code) || typeof text !== 'string' || text.length > LIMITS.weather)
+      return null;
     clean.weather = { temperature, code, description: text };
   }
   if (externalId !== undefined) {
@@ -77,8 +85,11 @@ export function sanitizeTask(task) {
   return clean;
 }
 
-/** Crea el servidor (sin escuchar). Las pruebas lo levantan en un puerto libre con su propia base de datos. */
-export function createApiServer({
+/**
+ * Crea el manejador de peticiones (base de datos, limitador, CORS...). Quien lo use en varios
+ * servidores (HTTP y HTTPS) comparte exactamente el mismo estado.
+ */
+export function createApiHandler({
   dbPath = process.env.TASKLIST_DB ?? DEFAULT_DB,
   origins = (process.env.ALLOWED_ORIGINS ?? DEFAULT_ORIGINS.join(',')).split(','),
   rateLimit = { windowMs: 60_000, max: Number(process.env.RATE_LIMIT_MAX ?? 120) },
@@ -192,7 +203,9 @@ export function createApiServer({
       tasks.push(task);
     }
     const sentDeleted = Array.isArray(body.deleted) ? body.deleted.filter(isNumber) : [];
-    const deleted = [...new Set([...current.deleted, ...sentDeleted])].filter((id) => !ids.has(id)).slice(-LIMITS.deleted);
+    const deleted = [...new Set([...current.deleted, ...sentDeleted])]
+      .filter((id) => !ids.has(id))
+      .slice(-LIMITS.deleted);
 
     store.data[user] = { tasks, deleted, version: current.version + 1, updatedAt: new Date().toISOString() };
     await persist();
@@ -219,7 +232,7 @@ export function createApiServer({
     return [200, await putTasks(request, user)];
   }
 
-  return createServer(async (request, response) => {
+  return async (request, response) => {
     const started = Date.now();
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       response.setHeader(name, value);
@@ -260,13 +273,81 @@ export function createApiServer({
     response.end(payload === null ? undefined : JSON.stringify(payload));
     // Log sin datos sensibles: ni llaves ni contenido de las tareas
     log(`${request.method} ${request.url} → ${status} (${Date.now() - started} ms)`);
-  });
+  };
 }
 
-// Ejecutado directamente (npm run api): escucha en el puerto 3000
+/** Crea el servidor HTTP (sin escuchar). Las pruebas lo levantan en un puerto libre con su propia base de datos. */
+export function createApiServer(options) {
+  return createServer(createApiHandler(options));
+}
+
+/** Servidor HTTPS (TLS 1.2 como mínimo) con un manejador ya creado, para compartir estado con el HTTP */
+export function createApiHttpsServer(handler, { cert, key }) {
+  return createHttpsServer({ cert, key, minVersion: 'TLSv1.2' }, handler);
+}
+
+/** Certificado y clave: ¿existen, se pueden leer, coinciden entre sí y siguen vigentes? Devuelve { cert, key } o { problema }. */
+export function cargarTls(certPath, keyPath) {
+  if (!existsSync(certPath) || !existsSync(keyPath)) {
+    return { problema: `no hay certificado TLS (${certPath})` };
+  }
+  try {
+    const cert = readFileSync(certPath);
+    const key = readFileSync(keyPath);
+    const x509 = new X509Certificate(cert);
+    if (new Date(x509.validTo) <= new Date()) return { problema: `el certificado caducó el ${x509.validTo}` };
+    if (!x509.checkPrivateKey(createPrivateKey(key)))
+      return { problema: 'la clave privada no corresponde al certificado' };
+    return { cert, key };
+  } catch (error) {
+    return { problema: `no se pudo leer el certificado o la clave (${error.message})` };
+  }
+}
+
+/** Mensaje claro para los errores típicos al escuchar en un puerto */
+function describirError(nombre, port, host, error) {
+  if (error.code === 'EADDRINUSE') return `${nombre}: el puerto ${port} está ocupado (¿ya hay otra API en marcha?).`;
+  if (error.code === 'EACCES') return `${nombre}: sin permiso para usar el puerto ${port} en ${host}.`;
+  return `${nombre}: ${error.message}`;
+}
+
+// Ejecutado directamente (npm run api): HTTP en PORT (3000) y, si hay certificado, HTTPS en API_HTTPS_PORT (3443).
+// Solo escucha en loopback (API_HOST, por defecto 127.0.0.1): el emulador llega con "adb reverse" y
+// ningún otro equipo de la red puede conectarse. No usar "localhost": Node escucha solo en la primera
+// dirección que resuelve (en Windows suele ser ::1) y adb reverse podría no alcanzarla.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT ?? 3000);
-  createApiServer().listen(port, () => {
-    console.log(`TaskList API escuchando en http://localhost:${port}/api`);
+  const httpsPort = Number(process.env.API_HTTPS_PORT ?? 3443);
+  const host = process.env.API_HOST ?? '127.0.0.1';
+  const certPath = resolve(
+    process.env.API_TLS_CERT ?? fileURLToPath(new URL('../certs/api-local.crt', import.meta.url)),
+  );
+  const keyPath = resolve(process.env.API_TLS_KEY ?? fileURLToPath(new URL('../certs/api-local.key', import.meta.url)));
+
+  // Una sola instancia del manejador: HTTP y HTTPS comparten base de datos y limitador
+  const handler = createApiHandler();
+  const http = createServer(handler);
+  http.on('error', (error) => {
+    console.error(describirError('API HTTP', port, host, error));
+    process.exitCode = 1;
   });
+  http.listen(port, host, () => {
+    console.log(`TaskList API (HTTP)  en http://localhost:${port}/api (escucha solo en ${host})`);
+  });
+
+  const tls = cargarTls(certPath, keyPath);
+  if (tls.problema) {
+    console.warn(
+      `AVISO: sin HTTPS: ${tls.problema}. El APK de Android no podrá sincronizar. Ejecuta "npm run certs -- --forzar" si hace falta y reinicia la API.`,
+    );
+  } else {
+    const https = createApiHttpsServer(handler, tls);
+    // Un fallo del HTTPS no tumba el HTTP: se avisa y el HTTP sigue
+    https.on('error', (error) => {
+      console.error(describirError('API HTTPS', httpsPort, host, error));
+    });
+    https.listen(httpsPort, host, () => {
+      console.log(`TaskList API (HTTPS) en https://localhost:${httpsPort}/api (escucha solo en ${host})`);
+    });
+  }
 }

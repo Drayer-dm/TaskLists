@@ -1,8 +1,9 @@
 export const environment = {
   production: true,
   /**
-   * En producción la API debe publicarse con HTTPS (p. ej. https://api.tudominio.cl/api).
-   * Se deja la del PC para poder probar el build en el navegador y el emulador.
+   * HTTPS obligatorio: Android bloquea el HTTP sin cifrar (ERR_CLEARTEXT_NOT_PERMITTED).
+   * Es la API del PC (npm run api, puerto 3443 con el certificado de npm run certs); el emulador
+   * llega a ella con `adb reverse tcp:3443 tcp:3443`. En un despliegue real: https://api.tudominio.cl/api
    */
-  apiUrl: 'http://localhost:3000/api',
+  apiUrl: 'https://localhost:3443/api',
 };

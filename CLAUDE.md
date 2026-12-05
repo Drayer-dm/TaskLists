@@ -37,19 +37,39 @@ La U2 está entregada. **Ahora se trabaja la Evaluación U3**, en la rama `featu
 ## Comandos
 ```bash
 npm install
-npm run api          # API de sincronización en http://localhost:3000/api
+npm run certs        # una vez por PC: certificado local de la API (certs/, fuera de git)
+npm run api          # API en 127.0.0.1: HTTP :3000 (navegador) y HTTPS :3443 (APK)
 npm start            # app web en http://localhost:4200
 npm run lint         # ESLint + Prettier + tipos de e2e
 npm run test:unit    # Vitest (163 pruebas al empezar la U3)
 npm run test:api     # node:test sobre el servidor real (15 pruebas)
 npm run test:e2e     # Playwright (necesita: npx playwright install chromium)
+npm run test:android # Appium en los 3 AVD en serie (uno: $env:AVD="..."; npm run test:android:one)
 ```
-Android:
+Android en **Linux**:
 ```bash
 npm run build && npx cap sync android
 (cd android && ./gradlew assembleDebug)                 # APK en android/app/build/outputs/apk/debug/
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-adb reverse tcp:3000 tcp:3000                           # el emulador llega a la API del PC por localhost:3000
+adb reverse tcp:3443 tcp:3443                           # el emulador llega a la API del PC por https://localhost:3443
 ```
-Si la shell no es interactiva, `~/.bashrc` corta antes de definir el SDK. En ese caso hay que exportarlo a mano:
+
+Android en **Windows**:
+```powershell
+npm run build; npx cap sync android
+cd android; .\gradlew.bat assembleDebug; cd ..
+adb install -r android\app\build\outputs\apk\debug\app-debug.apk
+adb reverse tcp:3443 tcp:3443
+cd android; .\gradlew.bat --stop; cd ..                  # libera ~2 GB de RAM antes de usar el emulador
+```
+
+- El APK usa HTTPS (Android bloquea el HTTP sin cifrar). Sin `npm run certs`, Gradle falla al compilar debug con "Falta el certificado local de la API".
+- RAM justa (15,6 GB): **un emulador a la vez y nada pesado** (Gradle, `npm install`, pruebas, Playwright) mientras un emulador arranca o trabaja. Detalles en la bitácora, D1.
+
+En Linux: si la shell no es interactiva, `~/.bashrc` corta antes de definir el SDK. En ese caso hay que exportarlo a mano:
 `export ANDROID_HOME=$HOME/Android/Sdk; export PATH=$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin`
+
+En Windows: `JAVA_HOME` (JDK 21 Temurin) está en las variables del sistema, y `ANDROID_HOME`, `ANDROID_SDK_ROOT` y el `PATH` del SDK en las del usuario. Una terminal abierta antes de definirlas no las ve: hay que abrir una nueva o asignarlas con `$env:` en esa sesión.
+
+- Gradle se ejecuta con el **JDK 21**. El Java 25 que trae Android Studio es demasiado nuevo para Gradle 8.14.3, que admite como máximo Java 24. En Android Studio: Settings → Build, Execution, Deployment → Build Tools → Gradle → Gradle JDK = `JAVA_HOME`.
+- `.gitattributes` fuerza saltos de línea LF (Prettier los exige y `gradlew` falla con CRLF), aunque git tenga `core.autocrlf=true`. No hay que quitarlo.
