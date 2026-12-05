@@ -38,7 +38,7 @@ Herramienta común de la fase 1: el WebView de la app se inspecciona desde el PC
 - Herramienta: `dumpsys window` (la ventana de la app está en `mDrawState=HAS_DRAWN` e `isOnScreen=true`) y `Page.captureScreenshot` por CDP, que sí muestra la pantalla de login.
 - Causa: `[POR CONFIRMAR]` el emulador dibuja con la GPU del PC (`hw.gpu.mode=auto`) y las capturas no leen esa imagen. Para confirmarlo hay que repetir con `-gpu swiftshader_indirect`.
 - Solución provisional: sacar las capturas desde el WebView por CDP (Playwright `page.screenshot`).
-- Dato nuevo (2026-12-05): en `Pixel_4_API_30` falla de forma **intermitente**. La primera captura salió bien (1080×2280, con la barra de estado y el fondo `#F6F4EE` de la app); la siguiente, minutos después y tras reinstalar la app, salió con todos los píxeles transparentes (`#000000` con alfa 0, que se ve blanca). No es exclusivo del API 37. Al principio lo había anotado como "funciona en API 30" contando solo píxeles negros, y la imagen transparente lo desmintió: hay que mirar la paleta, no solo contar el negro.
+- Dato nuevo (2026-12-05): en `Pixel_4_API_30` falla de forma **intermitente**. La primera captura salió bien (1080×2280, con la barra de estado y el fondo `#F6F4EE` de la app); la siguiente, minutos después y tras reinstalar la app, salió con todos los píxeles transparentes (`#000000` con alfa 0, que se ve blanca). No es exclusivo del API 37. Al principio lo había anotado como "funciona en API 30" contando solo píxeles negros, y la imagen transparente lo desmintió: hay que mirar la paleta, no solo contar el negro (`capturas/fase1-api30-screencap-transparente.png`). En `Tablet_API_34`, `screencap` con `adb pull` salió bien las dos veces que se probó (2560×1600, escritorio y Play Store).
 - Evidencia: `capturas/fase1-api37-arranque.png` y `capturas/fase1-api37-emu.png` (negras), frente a `capturas/fase1-api37-webview-login.png`.
 - Impacto: herramientas de depuración y evidencia.
 
@@ -84,13 +84,15 @@ Herramienta común de la fase 1: el WebView de la app se inspecciona desde el PC
 - Causa: en la columna 3908 de `main-*.js` hay `static{`, un bloque estático de clase (ES2022) que Angular 22 genera en las definiciones de componentes. Chromium lo admite desde la versión 94. El 83 lo rechaza como error de sintaxis y no se ejecuta ningún JS de la app. Es coherente con `.browserslistrc` (`Chrome >=119`, el mínimo de Angular 22).
 - Solución, en dos partes:
   1. `android.minWebViewVersion: 119` y `server.errorPath: 'assets/webview-desactualizado.html'` en `capacitor.config.ts`: si el WebView es más antiguo, Capacitor muestra una página de aviso (HTML y CSS planos, con CSP restrictiva) en lugar de la pantalla en blanco. Una prueba unitaria (`src/app/webview-config.spec.ts`) comprueba que el 119 coincide con `.browserslistrc`.
-  2. Actualizar Android System WebView desde Play Store. `[PENDIENTE]`
+  2. Actualizar Android System WebView desde Play Store (hecho en el API 30 y en el API 34).
 - Verificación de la parte 1, con el APK nuevo y el mismo WebView 83:
   - Logcat muestra `Handling local request: https://localhost/assets/webview-desactualizado.html`: Capacitor carga el aviso en lugar de la app.
   - Por CDP, la página muestra "Versión de WebView detectada: 83".
   - Un toque real en "Abrir en Google Play" (`adb shell input tap`, con coordenadas sacadas de `getBoundingClientRect() × devicePixelRatio` más el origen del WebView en `uiautomator dump`) lanza `ActivityTaskManager: START u0 {act=android.intent.action.VIEW dat=https://play.google.com/...}`: Play Store se abre fuera de la app.
   - Ruido en consola, sin efecto: la CSP bloquea la petición automática de `/favicon.ico`, y Capacitor registra `Error injecting safe area CSS ... 'style' of null` al inyectar CSS en la página de aviso.
+- Android 14 (`Tablet_API_34`, WebView 113.0.5672.136, 2560×1600), 2026-12-05: con el mismo APK (HTTPS + aviso), Logcat muestra `Handling local request: https://localhost/assets/webview-desactualizado.html` y la página dice "Versión de WebView detectada: 113". El aviso se adapta bien a la tableta (`capturas/fase1-api34-webview113-aviso-cdp.png`). El 113 sí entiende `static{}` (Chromium 94+), así que aquí la app quizá arrancaría, pero está por debajo del mínimo que soporta Angular 22 (119) y podría fallar en otras funciones. Capacitor muestra el aviso por `minWebViewVersion` sin ejecutar la app, que es lo que se busca: no se ejecuta en un navegador que no está soportado.
 - Verificación de la parte 2: el usuario inició sesión en Play Store dentro del emulador y actualizó Android System WebView. `dumpsys webviewupdate` pasa a `com.google.android.webview 139.0.7258.158`. Con el mismo APK, Logcat muestra `Loading app at https://localhost` sin `SyntaxError`, y por CDP la app está en `/login` con `ion-app` montado (`capturas/fase1-api30-webview-actualizado.png`). Appium en el API 30: pasan 6 de 7 (smoke ×3, auth, gps y permiso-denegado; la cámara queda omitida), en 227 s. Falla `sin-conexion` por otro problema distinto, D8.
+- Verificación de la parte 2 en Android 14 (`Tablet_API_34`): el usuario inició sesión en Play Store, pero la actualización no llegó a aplicarse (la ficha seguía mostrando "Update" y no había descargas en cola). Se pulsó "Update" con `adb shell input tap` y en unos 30 s `dumpsys webviewupdate` pasó a `com.google.android.webview 158.0.8127.92`. Con el mismo APK, por CDP la app está en `https://localhost/login` con `ion-app` montado, y `fetch('https://localhost:3443/api/health')` devuelve 200 (`capturas/fase1-api34-webview158-actualizado.png`). Appium en el API 34 con HTTPS: **7 aprobadas y 1 omitida (cámara)**; las 6 specs en 185 s (264 s contando el arranque de wdio), incluida `sin-conexion`.
 - Evidencia: `capturas/fase1-api30-webview83-antes.png` (pantalla en blanco) y `capturas/fase1-api30-webview83-aviso-cdp.png` (aviso), ambas por CDP.
 - Impacto: compatibilidad. En un teléfono real con el WebView sin actualizar, la app no se puede usar.
 
@@ -102,7 +104,7 @@ Herramienta común de la fase 1: el WebView de la app se inspecciona desde el PC
   - CDP: `fetch('http://localhost:3000/api/health')` desde el WebView, con `Network.enable` y `Log.enable` (script `cdp-fetch-net.mjs`).
 - Causa: CDP devuelve `Network.loadingFailed` con `errorText: net::ERR_CLEARTEXT_NOT_PERMITTED`. La app apunta a `targetSdk 36` y no tiene `networkSecurityConfig`, así que Android prohíbe el HTTP sin cifrar (es así por defecto desde `targetSdk 28`), y el WebView respeta esa política. La API se llama por `http://localhost:3000`. Por qué en el API 37 (Android 17, WebView 145) la misma petición sí pasaba: `[POR CONFIRMAR]`.
 - Alternativas: (a) permitir HTTP solo hacia `localhost` en debug, o (b) pasar la API a HTTPS. El usuario eligió **(b)**, porque así no hace falta ninguna excepción para enviar HTTP sin cifrar.
-- Solución (en curso):
+- Solución:
   - `npm run certs` genera un certificado autofirmado para `localhost` con la librería `selfsigned`. La clave privada queda en `certs/` (fuera de git).
   - La API escucha además en HTTPS (puerto 3443) con el mismo manejador y estado que el HTTP 3000.
   - El APK usa `https://localhost:3443/api`.
@@ -134,7 +136,22 @@ Son fallos de las propias pruebas, no de la app, encontrados al ejecutarlas por 
 - Solución: `scrollIntoView()` antes de comprobar el texto, como haría el usuario (`e2e-android/specs/gps.e2e.ts`).
 - Verificación: tras desplazarse, `getText()` devuelve las coordenadas. El GPS del emulador da -70.65049 en lugar de -70.65050, dentro de la tolerancia de la prueba. Batería completa en el API 37: 7 pruebas aprobadas y 1 omitida (cámara), en 96 s.
 
+### P3. Tras un arranque en frío, las primeras specs no encuentran el WebView (API 37)
+- Fecha / emulador: 2026-12-05 · Medium_Phone_API_37.0 (WebView 145.0.7632.218), con HTTPS
+- Síntoma: con el emulador apagado, Appium lo arranca (`appium:avd`) y `auth` y `gps` fallan con "No apareció el contexto WEBVIEW_io.ionic.starter en 60000 ms". Las 4 specs siguientes pasan. Resultado: 5 aprobadas, 2 fallidas y 1 omitida, en 560 s.
+- Herramienta:
+  - log de la spec (`e2e-android/logs/auth.e2e-0-0.log`): `getContexts` devuelve solo `NATIVE_APP` durante los 60 s;
+  - log del servidor Appium: "Screen already unlocked" y, en `gps`, "Skipping the webview 'WEBVIEW_5483' ... since it has reported having no web pages";
+  - `dumpsys package com.google.android.webview`, tras arrancar de nuevo.
+- Hipótesis descartadas: pantalla bloqueada (Appium la encuentra desbloqueada) y actualización del WebView por Play Store durante la prueba (sigue en 145.0.7632.218, con `lastUpdateTime` del 2026-11-11).
+- Causa (las mediciones de la verificación la confirman): justo después de un arranque en frío el sistema sigue ocupado, y el primer arranque del WebView tarda más que los 60 s que espera `switchToWebview`. Qué ocupa exactamente al sistema en ese momento no se ha medido. Con el emulador ya encendido (arranque de 95 s, lanzado a mano), la misma batería pasa entera: **7 aprobadas y 1 omitida, en 324 s**. Aun así, `auth` tarda 1 min 25 s, frente a 34 s en el API 34.
+- Impacto: `npm run test:android` (`run-all.mjs`) deja que Appium arranque en frío cada AVD, así que la batería de un solo comando puede fallar sin que la app tenga ningún error.
+- Solución (aprobada por el usuario): el hook `before` de `e2e-android/wdio.conf.ts` espera hasta 240 s a que el WebView de la app tenga página (`waitForAppWebview` en `helpers/context.ts`) e imprime cuánto tardó. Si se agota, guarda el final de Logcat en `e2e-android/logs/webview-timeout-<fecha>.txt`. Ojo: WebdriverIO 10 solo registra los errores de este hook (`executeHooksWithArgs` los captura), así que en ese caso la spec falla después en `switchToWebview()`.
+- Al verificarlo apareció otro fallo, ya presente: `npm run test:android` no arrancaba (`ERR_PACKAGE_PATH_NOT_EXPORTED`), porque `run-all.mjs` buscaba `@wdio/cli/package.json` y el paquete solo exporta `"."`. Ahora toma `node_modules/@wdio/cli/bin/wdio.js` desde la raíz del repo y avisa si no existe. Hasta entonces las baterías se habían lanzado emulador a emulador con `wdio run`. También se silencia el stderr de `adb` en `run-all.mjs`: al apagar cada emulador salía "could not connect to TCP port 5554", que ya se capturaba con try/catch.
+- Verificación: `npm run test:android`, con los 3 emuladores apagados y arranque en frío, da **OK en los 3 en 22 min 23 s** (API 37: 6 min 3 s; API 34: 8 min 23 s; API 30: 7 min 56 s), con 7 aprobadas y 1 omitida en cada uno. Primer WebView tras el arranque en frío: **41,4 s (API 37), 71,3 s (API 34) y 43,3 s (API 30)**; en las specs siguientes, entre 0,3 y 1,7 s. El 71,3 s del API 34 habría fallado con el margen anterior de 60 s, lo que confirma la causa.
+
 ### Pendientes de la fase 1
-- H3: observado en Android 11 (D7). Falta `Tablet_API_34` (WebView 113, que también es menor de 119).
+- H3: observado en Android 11 (D7) y en Android 14 (`Tablet_API_34`, WebView 113): en los dos sale el aviso y, tras actualizar el WebView, la app arranca.
+- Candidato visual (tableta): en 2560×1600 el formulario de login ocupa la mitad izquierda y deja vacía la mitad derecha. No está centrado (`capturas/fase1-api34-webview158-actualizado.png`).
 - Candidato visual: el título "TaskList" de la cabecera sale comprimido en horizontal (ver las capturas). También pasa en Android 11 con WebView 139 (`capturas/fase1-api30-webview-actualizado.png`), así que no depende de la versión. Hay que comprobar si ocurre en el navegador.
 - Candidato visual: en el login, la pestaña inactiva "CREAR CUENTA" parece usar otra tipografía, más ancha, que la activa "INGRESAR" (misma captura).

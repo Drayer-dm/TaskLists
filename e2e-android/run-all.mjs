@@ -4,7 +4,7 @@
 //   npm run test:android -- Tablet_API_34             -> solo los que se indiquen
 //   node e2e-android/run-all.mjs Pixel_4_API_30 Tablet_API_34
 import { execFileSync, spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,10 +22,16 @@ for (const avd of avds) {
 
 const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
 const ADB = sdk ? join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb') : 'adb';
-const WDIO_BIN = join(dirname(createRequire(import.meta.url).resolve('@wdio/cli/package.json')), 'bin', 'wdio.js');
+// @wdio/cli solo exporta "." (no './package.json'), así que el ejecutable se busca en node_modules del repo
+const WDIO_BIN = join(RAIZ, 'node_modules', '@wdio', 'cli', 'bin', 'wdio.js');
+if (!existsSync(WDIO_BIN)) {
+  console.error(`No se encontró WebdriverIO en ${WDIO_BIN}. Ejecuta npm install.`);
+  process.exit(2);
+}
 
 function adb(...args) {
-  return execFileSync(ADB, args, { encoding: 'utf8', timeout: 30_000 }).trim();
+  // stderr se captura: los fallos esperables (emulador cerrándose) se tratan con try/catch sin ensuciar la salida
+  return execFileSync(ADB, args, { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
 /** Emuladores encendidos ahora: { serial, avd } */

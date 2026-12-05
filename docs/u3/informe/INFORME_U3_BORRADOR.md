@@ -93,11 +93,11 @@ Cada problema se registra con los mismos campos: **síntoma**, **herramienta**, 
 - *Síntoma:* el arranque de Medium_Phone_API_37.0 tardó 242 s (antes, 96 s), `am start -W` agotó la espera y Logcat registró ANR del launcher y del marcador. La carga subió de 36,9 a 47.
 - *Herramienta:* `/proc/loadavg`, `dumpsys`, `logcat` y, en el PC, `Get-Process` y `Win32_OperatingSystem`.
 - *Causa verificada:* el PC tenía 1,2 GB libres de 15,6 GB. `qemu-system-x86_64` ocupaba 4,7 GB y los demonios de Gradle y Kotlin, inactivos, 2,3 GB. Sin memoria, el sistema emulado se queda sin CPU y sin E/S.
-- *Solución:* `gradlew --stop` y cierre del demonio de Kotlin. Regla: parar los demonios tras compilar, un emulador a la vez.
+- *Solución:* `gradlew --stop` y cierre del demonio de Kotlin. Regla: parar los demonios tras compilar, un emulador a la vez. En una recaída posterior (`Pixel_4_API_30`, arranque de 332 s con lint, pruebas y Playwright en marcha) la regla se reforzó: nada pesado en el PC mientras arranca o trabaja un emulador.
 - *Verificación y evidencia:* la RAM libre pasó de 1,2 a 3,2 GB y la carga bajó a 0,7. Las peticiones a la API responden en 6–36 ms. `[PENDIENTE: captura del Administrador de tareas]`
 
 **D2. Las capturas de pantalla salen en negro.**
-- *Síntoma:* `screencap` y `screenrecord` devuelven una imagen de 1080×2400 completamente negra, aunque la app se dibuja.
+- *Síntoma:* `screencap` y `screenrecord` devuelven una imagen de 1080×2400 completamente negra, aunque la app se dibuja. En `Pixel_4_API_30` el fallo es intermitente y una captura sale con todos los píxeles transparentes (se ve blanca): hay que mirar la paleta, no solo contar píxeles negros.
 - *Herramienta:* `dumpsys window`, que muestra la ventana en `HAS_DRAWN`, y `Page.captureScreenshot` por CDP, que sí muestra la pantalla de inicio de sesión.
 - *Causa:* `[POR CONFIRMAR]`. Suponemos que el emulador dibuja con la GPU del PC y las capturas no leen esa imagen. Falta repetir la prueba con `-gpu swiftshader_indirect`.
 - *Solución provisional:* capturas desde el WebView con `page.screenshot` de Playwright.
@@ -107,11 +107,11 @@ Cada problema se registra con los mismos campos: **síntoma**, **herramienta**, 
 - *Síntoma:* la pantalla de inicio muestra "Sin conexión con el servidor" y las peticiones a `http://localhost:3000/api/tasks` fallan con `ERR_CONNECTION_REFUSED`.
 - *Herramienta:* Playwright en modo Android, con la red y la consola del WebView.
 - *Causa verificada:* el APK usa `apiUrl = http://localhost:3000/api`. Dentro del emulador, `localhost` es el propio dispositivo y no el PC.
-- *Solución:* `adb reverse tcp:3000 tcp:3000`. Las pruebas Appium lo ejecutan automáticamente en el hook `before` de `e2e-android/wdio.conf.ts`.
+- *Solución:* `adb reverse tcp:3000 tcp:3000`. Las pruebas Appium lo ejecutan automáticamente en el hook `before` de `e2e-android/wdio.conf.ts`. Tras D8, la app usa HTTPS y el túnel pasa a ser `adb reverse tcp:3443 tcp:3443`.
 - *Verificación y evidencia:* con el túnel, `GET` y `PUT` responden 200 y el estado pasa a "Sincronizado". Capturas: `docs/u3/capturas/fase1-api37-h1-antes.png` y `docs/u3/capturas/fase1-api37-h1-despues.png`.
 
 **D4. Contenido mixto y CORS: comprobados, sin fallo.**
-- *Hipótesis descartada:* la app se carga desde `https://localhost` y llama a `http://localhost:3000` sin ningún aviso de contenido mixto, porque Chromium trata `localhost` como origen potencialmente confiable.
+- *Hipótesis descartada:* la app se carga desde `https://localhost` y llama a `http://localhost:3000` sin ningún aviso de contenido mixto, porque Chromium trata `localhost` como origen potencialmente confiable. Tras D8, la app ya no llama por HTTP, así que este punto deja de aplicarse.
 - *CORS correcto:* las respuestas llevan `Access-Control-Allow-Origin: https://localhost` y el `OPTIONS` previo responde 204.
 - *Herramienta y evidencia:* eventos `Network.*` de CDP. No requiere cambios.
 
@@ -126,11 +126,19 @@ Cada problema se registra con los mismos campos: **síntoma**, **herramienta**, 
 - *Impacto:* bajo, sin pérdida de datos comprobada.
 
 **D7. WebView de fábrica desactualizado.**
-- *Síntoma:* `[PENDIENTE: síntoma observado en la app]`
-- *Herramienta:* `adb shell dumpsys webviewupdate`.
-- *Causa verificada:* el WebView de fábrica es 83 en Android 11 y 113 en Android 14, y la app exige 119 o superior.
-- *Solución:* `[PENDIENTE: solución aplicada]`
-- *Verificación y evidencia:* `[PENDIENTE: verificación en Pixel_4_API_30 y Tablet_API_34, con la versión resultante del WebView]`
+- *Síntoma:* en Android 11 la app muestra una pantalla en blanco, con solo el color de fondo. Logcat registra `Uncaught SyntaxError: Unexpected token '{'` en `main-*.js`, y Angular no llega a montar `ion-app`.
+- *Herramienta:* `adb shell dumpsys webviewupdate`, Logcat (etiquetas `Capacitor` y `Capacitor/Console`) y CDP.
+- *Causa verificada:* el WebView de fábrica es 83 en Android 11 y 113 en Android 14. El bloque `static{}` que genera Angular 22 necesita Chromium 94 o superior, así que el 83 lo rechaza. El 113 lo admite, pero la app exige 119 o superior (`.browserslistrc`).
+- *Solución:* (1) `android.minWebViewVersion: 119` y `server.errorPath: 'assets/webview-desactualizado.html'` en `capacitor.config.ts`, para mostrar un aviso en vez de la pantalla en blanco; una prueba unitaria comprueba que 119 coincide con `.browserslistrc`. (2) Actualizar Android System WebView desde Play Store.
+- *Verificación y evidencia:* con el aviso, Logcat muestra `Handling local request: https://localhost/assets/webview-desactualizado.html` y la página indica el WebView 83 (`docs/u3/capturas/fase1-api30-webview83-aviso-cdp.png`; antes: `docs/u3/capturas/fase1-api30-webview83-antes.png`). Tras actualizar a 139.0.7258.158, `Pixel_4_API_30` carga `/login` con `ion-app` montado (`docs/u3/capturas/fase1-api30-webview-actualizado.png`). En `Tablet_API_34`, el aviso sale con WebView 113 (`docs/u3/capturas/fase1-api34-webview113-aviso-cdp.png`). Tras actualizar a 158.0.8127.92, la app carga `/login` y el `fetch` HTTPS a la API devuelve 200 (`docs/u3/capturas/fase1-api34-webview158-actualizado.png`).
+
+**D8. Android 11 bloquea la sincronización: `ERR_CLEARTEXT_NOT_PERMITTED`.**
+- *Síntoma:* Home muestra "Sin conexión con el servidor" aunque hay red y el túnel está activo. El log de la API no recibe ninguna petición de la app durante toda la batería del API 30.
+- *Herramienta:* log de `npm run api`, `adb reverse --list`, `dumpsys connectivity` y CDP (script `cdp-fetch-net.mjs`, con `Network.enable`).
+- *Causa verificada:* CDP devuelve `net::ERR_CLEARTEXT_NOT_PERMITTED`. Con `targetSdk` 36 y sin `networkSecurityConfig`, Android prohíbe el HTTP sin cifrar y el WebView lo respeta. La API se llamaba por `http://localhost:3000`. Por qué en el API 37 la misma petición sí pasaba: `[POR CONFIRMAR]`.
+- *Alternativas:* (a) permitir HTTP solo hacia `localhost` en modo debug, o (b) pasar la API a HTTPS. Se eligió (b) para no dejar ninguna excepción de HTTP sin cifrar.
+- *Solución:* `npm run certs` genera un certificado autofirmado para `localhost` (clave fuera de git). La API escucha también en HTTPS, puerto 3443, solo en `127.0.0.1`. El APK usa `https://localhost:3443/api`, y `network_security_config` prohíbe HTTP en todas las variantes y, solo en debug, confía en el certificado para `localhost`.
+- *Verificación y evidencia:* `fetch('https://localhost:3443/api/health')` desde el WebView 139 del API 30 devuelve 200. Appium en Android 11 con HTTPS: 7 pruebas aprobadas y 1 omitida (cámara), en 367 s, incluida `sin-conexion`. Evidencia: salida de `cdp-fetch-net.mjs` antes (`ERR_CLEARTEXT_NOT_PERMITTED`) y después (200).
 
 ### 3.4 Rendimiento
 
@@ -167,10 +175,10 @@ Con 15,6 GB de RAM usamos un único emulador a la vez.
 
 | Nivel | Herramienta | Número de pruebas |
 |---|---|---|
-| Unitarias | Vitest | 163 |
-| API (contra el servidor real) | `node:test` | 15 |
+| Unitarias | Vitest | 167 |
+| API (contra el servidor real) | `node:test` | 20 |
 | End-to-end web | Playwright (perfil móvil) | 28 |
-| En emulador | Appium + WebdriverIO + UiAutomator2 | `[PENDIENTE: número de pruebas]` |
+| En emulador | Appium + WebdriverIO + UiAutomator2 | 7 por emulador, en 6 specs; 1 omitida (cámara) |
 
 Todas las pruebas de la tabla pasan en Windows 11.
 
@@ -180,18 +188,35 @@ Todas las pruebas de la tabla pasan en Windows 11.
 
 Las pruebas en emulador usan Appium con WebdriverIO y el driver UiAutomator2. La app es híbrida: los permisos son diálogos nativos de Android y la interfaz es web. Por eso la prueba cambia de contexto entre `NATIVE_APP` y `WEBVIEW`, algo que Playwright no puede hacer.
 
-Los flujos previstos son:
+Flujos automatizados:
 
-1. inicio de la app;
-2. registro e inicio de sesión;
-3. creación de una tarea con GPS simulado;
-4. permiso de ubicación denegado;
-5. modo sin conexión;
-6. foto con la cámara.
+1. **Inicio:** contexto `WEBVIEW`, pantalla de login y paquete activo.
+2. **Registro e inicio de sesión.**
+3. **Tarea con GPS simulado:** `adb emu geo fix`, con coordenadas de Santiago.
+4. **Permiso de ubicación denegado:** se pulsa «Denegar» en el diálogo nativo.
+5. **Modo sin conexión:** `svc wifi disable` y `svc data disable`, con sincronización al volver la red.
+6. **Foto con la cámara:** `[PENDIENTE: prueba de cámara]`. La prueba está omitida (`it.skip`), porque abre la app de cámara del sistema, cuya interfaz cambia según la versión de Android. Hay que mapearla en cada API antes de automatizarla.
 
-Cada flujo se ejecutará en los tres emuladores, uno tras otro, con un solo comando.
+**Medidas de robustez:**
 
-`[PENDIENTE: resultados por emulador (aprobado o fallido) y tiempos de ejecución]`
+- cada spec reinstala la app (`fullReset`) y no concede permisos de antemano;
+- `adb reverse tcp:3443 tcp:3443` lleva la API del PC al emulador por HTTPS;
+- Appium escucha solo en 127.0.0.1;
+- antes de cada spec se espera hasta 240 s a que el WebView esté listo; si se agota, se guarda Logcat.
+
+**Ejecución.** Se lanza con un solo comando, `npm run test:android` (`e2e-android/run-all.mjs`). Recorre los tres emuladores en serie, uno a la vez, porque el PC tiene 15,6 GB de RAM. Appium arranca cada emulador en frío y lo apaga al terminar.
+
+**Resultados.**
+
+| Emulador | Android / WebView | Resultado | Primer WebView tras arranque en frío | Duración (con arranque) |
+|---|---|---|---|---|
+| Medium_Phone_API_37.0 | 17 / 145 | 7 aprobadas, 1 omitida | 41,4 s | 6 min 3 s |
+| Tablet_API_34 | 14 / 158 | 7 aprobadas, 1 omitida | 71,3 s | 8 min 23 s |
+| Pixel_4_API_30 | 11 / 139 | 7 aprobadas, 1 omitida | 43,3 s | 7 min 56 s |
+
+Duración total: 22 min 23 s. En las specs siguientes de cada emulador, el WebView estuvo listo en 0,3–1,7 s.
+
+Al poner a punto las pruebas aparecieron tres incidencias: P1 (selector ambiguo en modo estricto), P2 (texto fuera de la pantalla, que WebDriver lee vacío) y P3 (el primer WebView tras un arranque en frío tardaba más de 60 s y hacía fallar las primeras specs). Están descritas en la bitácora de depuración.
 
 `[FIGURA 4: salida de la ejecución de las pruebas en los tres emuladores]`
 
@@ -220,6 +245,28 @@ Las medidas previstas por la pauta son:
 ## 6. Conclusiones (≈ 0,2 páginas)
 
 `[PENDIENTE: conclusiones. Deberían recoger, en 2 o 3 frases, qué se logró en la configuración, cuál fue el problema de depuración más relevante y qué resultado dieron las pruebas automatizadas en los tres emuladores.]`
+
+---
+
+## Declaración de uso de inteligencia artificial
+
+Para la Evaluación U3 utilizamos Claude Code, una herramienta de inteligencia artificial de Anthropic, desde su aplicación de escritorio en Windows 11, para configurar emuladores de Android, depurar problemas y escribir pruebas automatizadas de la aplicación TaskList.
+
+Una sesión principal, con el modelo Claude Opus 5.5, actúa como jefe técnico: planifica, reparte el trabajo, revisa los resultados y responde. Para ello delega en tres asistentes especializados:
+
+- un programador (Claude Sonnet), que implementa, corrige y escribe pruebas;
+- un redactor (Claude Haiku), que escribe documentación, mensajes de commit y textos del informe;
+- un revisor de seguridad (Claude Opus), que solo lee y revisa, y cuya revisión es obligatoria antes de cualquier commit que toque autenticación, datos, endpoints o configuración.
+
+Así, cada tarea la hace el modelo más adecuado, y quien revisa el código no es quien lo escribió, por lo que lo mira con ojos nuevos.
+
+Las reglas de trabajo son estas: antes de cada fase, la IA explica qué va a hacer, cómo y por qué, y espera nuestro visto bueno. Las decisiones importantes las tomamos nosotros. Por ejemplo, optamos por HTTPS con un certificado local en lugar de permitir HTTP sin cifrar en Android, y por mostrar un aviso ante un WebView desactualizado, además de actualizarlo desde Play Store. Las herramientas del sistema las instalamos nosotros, la IA solo hace commits cuando se lo pedimos, y nunca se suben contraseñas, claves ni datos personales al repositorio, que es público.
+
+Nada se da por bueno solo porque lo diga la IA. Cada cambio se comprueba con pruebas automáticas (Vitest, pruebas de la API, Playwright y Appium en emuladores) y con evidencias como Logcat, Chrome DevTools Protocol y capturas de pantalla, y queda registrado en una bitácora de depuración. La IA también se equivoca, y lo detectamos con datos: una hipótesis sobre el teclado en una prueba de GPS se descartó al medir, y una conclusión sobre capturas de pantalla se corrigió al ver una imagen transparente.
+
+Respecto de la U2, cambió el reparto del trabajo. En esa unidad escribíamos el código a mano, con la IA como guía; ahora la IA ejecuta más trabajo directamente, porque esta evaluación se centra en configurar emuladores, depurar y automatizar pruebas. Nuestro aprendizaje está en entender, decidir y verificar cada paso.
+
+El equipo revisó todo el código y el texto entregados, y es responsable de su contenido.
 
 ---
 

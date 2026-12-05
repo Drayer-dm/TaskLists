@@ -137,12 +137,24 @@ SDK necesario: platforms **android-36** (`compileSdkVersion` del proyecto) y 37,
   - **Appium en el API 30 con HTTPS: 7/7 aprobadas (cámara omitida) en 367 s**, incluida `sin-conexion`. Fase 1 del API 30 cerrada.
 - **Regla de trabajo reforzada (recaída de D1):** nada pesado en el PC (lint, pruebas, Playwright, `npm install`, Gradle) mientras un emulador arranca o trabaja. Hay que ir en serie. Si `adb emu kill` se cuelga, se cierra `qemu-system-x86_64` por su PID, nunca todos los `java` ni todos los `node`.
 - **Pendientes recomendados por la revisión (no bloquean):** `npm audit fix` sin `--force` en un commit aparte (14 avisos moderados nuevos de WebdriverIO; el crítico de `cross-spawn` y el alto de `tar` ya existían). Además, el usuario puede quitar en el Firewall de Windows el permiso "Público" de Node.js. **Ojo con el `.rar` de entrega:** generarlo con `git archive` o excluyendo lo ignorado, porque `certs/` tiene la clave privada y `e2e-android/logs/` y `api/data/` tienen datos de prueba.
-- **Sin commit todavía.** El usuario decide cuándo. Todo lo de la U3 sigue en el árbol de trabajo de `feature/u3-emuladores`.
+- **Commit `487a3cc`** ("Prepara la U3: app en emuladores, pruebas Appium y API por HTTPS") en `feature/u3-emuladores`, sin push. Lo posterior (notas del API 34 y capturas) sigue sin commit.
+- **Fase 1 en `Tablet_API_34` (2026-12-05):** con el WebView 113 sale el aviso (D7). El usuario inició sesión en Play Store; la actualización se aplicó al pulsar "Update" por adb y el WebView pasó a **158.0.8127.92**. Por CDP: app en `/login` con `ion-app` y `fetch` HTTPS a la API → 200. **Appium con HTTPS: 7/7 aprobadas (cámara omitida), 6 specs en 185 s.** Fase 1 del API 34 cerrada.
+- **Informe:** el `redactor` pasó D7 (completo, con Android 11 y 14), D8 y las novedades de D1 a D4 a la sección 3.3. Aviso suyo: la sección 3 probablemente pasa de 1,8 páginas, así que hay que recortar antes de la entrega (comprobarlo en el Word). También hay una **declaración de uso de IA**, al final del borrador y sin nombres. La versión para el Word, con asignatura y profesora, está en `D:\ionic\prueba\EVA_02_Duran_Drayer\AVISO_USO_IA.md`, fuera del repo.
+
+- **Appium en el API 37 con HTTPS:**
+  - si Appium arranca el emulador en frío: 5/7 (`auth` y `gps` no encuentran el WebView en 60 s, bitácora **P3**);
+  - con el emulador ya encendido: **7/7 en 324 s**.
+  - Los 3 emuladores pasan con HTTPS. Fase 1 cerrada, salvo P3, que afecta a la robustez de `npm run test:android`.
+- **Aviso de IA en Word:** el generador está en el scratchpad de la sesión. Falta `npm install docx` en una carpeta temporal (no hay pandoc, LibreOffice ni python-docx en este PC).
+
+- **P3 corregido:** espera de preparación de hasta 240 s al WebView en el hook `before` de `wdio.conf.ts`, con volcado de Logcat si se agota. También se arregló `run-all.mjs`, que nunca había llegado a arrancar en Windows (`ERR_PACKAGE_PATH_NOT_EXPORTED` con `@wdio/cli/package.json`). **`npm run test:android` con arranque en frío: OK en los 3 emuladores en 22 min 23 s.** Primer WebView: 41,4 s (API 37), 71,3 s (API 34) y 43,3 s (API 30). La sección 4 del informe la rellena el `redactor` con estos datos.
+- **Sin commit:** todo lo posterior a `487a3cc` (P3, `run-all.mjs`, documentación, capturas del API 34 y aviso de IA en el borrador).
 
 **Siguiente paso:**
 1. Si la API no está levantada, `npm run api` (comprueba que dice HTTP y HTTPS).
-2. `Tablet_API_34` (WebView 113): instalar el APK y comprobar que sale el aviso (D7). El usuario actualiza el WebView desde Play Store (tiene que iniciar sesión también en ese emulador). Después, Appium.
-3. Volver a pasar Appium en el API 37 con HTTPS.
+2. Commit de lo pendiente cuando el usuario lo pida (toca solo pruebas y documentación; no hace falta `revisor-seguridad`).
+3. Fase 2 (Firebase + AES-GCM): el usuario crea el proyecto en Firebase. Antes, explicarle el plan y esperar su visto bueno.
+4. Fase 3 (scripts de emuladores y escenarios) y fase 5 (rendimiento y auditoría, necesita Docker Desktop).
 4. Pasar D8 y las novedades al informe. Commit cuando el usuario lo pida (revisor-seguridad ya revisó).
 5. Pendiente menor: confirmar la causa de las capturas nativas en blanco o negro (D2) con `-gpu swiftshader_indirect`.
 

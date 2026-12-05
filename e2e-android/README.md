@@ -49,19 +49,25 @@ Qué hace `wdio.conf.ts` solo:
   certificados, falla pidiendo `npm run certs`.
 - Hace `adb reverse tcp:3443 tcp:3443` antes de cada spec: la app habla con `https://localhost:3443/api` (Android
   bloquea el HTTP sin cifrar). El puerto 3000 ya no se redirige.
+- Al empezar cada sesión espera hasta 4 minutos a que el WebView de la app tenga página (incidencia P3). Tras un arranque
+  en frío del emulador el sistema está ocupado y el primer WebView puede tardar más de los 60 s de `switchToWebview()`,
+  lo que hacía fallar las primeras specs sin que la app tuviera errores. Imprime cuánto tardó
+  (`[preparación] WebView de la app listo en X,X s`). Si se agota, guarda el final de Logcat en
+  `e2e-android/logs/webview-timeout-<fecha>.txt`. WebdriverIO solo registra los errores de este hook, así que la spec
+  arranca igual y falla después en `switchToWebview()`.
 - Cada spec reinstala la app (`fullReset`) y no concede permisos de antemano.
 - Los logs van a `e2e-android/logs/` (ignorado por git).
 
 ## Qué cubre cada spec (`specs/`)
 
-| Spec                       | Qué comprueba                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------ |
-| `smoke.e2e.ts`             | La app arranca, existe el contexto WEBVIEW y se ve el login.                               |
-| `auth.e2e.ts`              | Crea una cuenta con usuario único y llega a la lista de tareas.                            |
-| `gps.e2e.ts`               | Ubicación simulada (Santiago), explicación de la app, permiso nativo "mientras se usa", la tarea muestra la ubicación. |
-| `permiso-denegado.e2e.ts`  | Explicación de la app, permiso nativo "Denegar", la tarea se crea sin ubicación.           |
-| `sin-conexion.e2e.ts`      | Sin red (`svc wifi/data disable`) la tarea queda en local; al volver la red, "Sincronizado". |
-| `camara.e2e.ts`            | `it.skip` (ver "Qué falta").                                                               |
+| Spec                      | Qué comprueba                                                                                                          |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `smoke.e2e.ts`            | La app arranca, existe el contexto WEBVIEW y se ve el login.                                                           |
+| `auth.e2e.ts`             | Crea una cuenta con usuario único y llega a la lista de tareas.                                                        |
+| `gps.e2e.ts`              | Ubicación simulada (Santiago), explicación de la app, permiso nativo "mientras se usa", la tarea muestra la ubicación. |
+| `permiso-denegado.e2e.ts` | Explicación de la app, permiso nativo "Denegar", la tarea se crea sin ubicación.                                       |
+| `sin-conexion.e2e.ts`     | Sin red (`svc wifi/data disable`) la tarea queda en local; al volver la red, "Sincronizado".                           |
+| `camara.e2e.ts`           | `it.skip` (ver "Qué falta").                                                                                           |
 
 ## Helpers (`helpers/`)
 
