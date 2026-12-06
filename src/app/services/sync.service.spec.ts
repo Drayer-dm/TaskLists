@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
-import { fakeAuth, fakeLocation, fakeWeather, PHOTO } from '../../testing/test-helpers';
+import { fakeAuth, fakeKeyStore, fakeLocation, fakeWeather, PHOTO } from '../../testing/test-helpers';
 import { ApiError } from '../api/api-error';
 import type { ApiConfig } from '../api/api.config';
 import { API_CONFIG } from '../api/api.config';
@@ -41,6 +41,7 @@ describe('SyncService', () => {
       providers: [
         auth.provider,
         fakeLocation(null),
+        fakeKeyStore().provider,
         fakeWeather(null),
         { provide: TaskApiService, useValue: api },
         { provide: NetworkService, useValue: network },
@@ -158,6 +159,73 @@ describe('SyncService', () => {
     // (probado en task-api.service.spec). Aquí se verifica que la foto sigue en el dispositivo.
     expect(api.putTasks).toHaveBeenCalled();
     expect(tasks.tasks().at(-1)?.photo).toBe(PHOTO);
+  });
+
+  it('no envía nada si empieza el borrado de la cuenta mientras se esperaba al servidor', async () => {
+    const { sync, tasks, api, auth } = setup();
+    await tasks.load();
+    api.getTasks.mockImplementation(async () => {
+      auth.deleting.set(true);
+      return { tasks: [], deleted: [], version: 3 };
+    });
+
+    expect(await sync.sync()).toBe(false);
+    expect(api.putTasks).not.toHaveBeenCalled();
+  });
+
+  it('no reintenta ni envía tras un 412 si ya se está borrando la cuenta', async () => {
+    const { sync, tasks, api, auth } = setup();
+    await tasks.load();
+    api.putTasks.mockImplementationOnce(async () => {
+      auth.deleting.set(true);
+      throw new ApiError('conflict', 'Los datos cambiaron');
+    });
+
+    expect(await sync.sync()).toBe(false);
+    expect(api.getTasks).toHaveBeenCalledTimes(1);
+    expect(api.putTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it('whenIdle() espera a la sincronización en curso y se resuelve sin ella', async () => {
+    const { sync, tasks, api } = setup();
+    await tasks.load();
+    await expect(sync.whenIdle()).resolves.toBeUndefined();
+
+    let release = () => undefined as void;
+    api.getTasks.mockImplementation(
+      () =>
+        new Promise<RemoteSnapshot>((resolve) => {
+          release = () => resolve({ tasks: [], deleted: [], version: 3 });
+        }),
+    );
+    const running = sync.sync();
+    let idle = false;
+    void sync.whenIdle().then(() => (idle = true));
+    await vi.waitFor(() => expect(api.getTasks).toHaveBeenCalled());
+    expect(idle).toBe(false);
+
+    release();
+    await running;
+    await vi.waitFor(() => expect(idle).toBe(true));
+  });
+
+  it('410 (cuenta eliminada): detiene la sincronización, cierra la sesión local y no reintenta', async () => {
+    const { sync, tasks, api, auth } = setup();
+    api.getTasks.mockRejectedValue(new ApiError('gone', 'Esta cuenta ya no existe.'));
+    await tasks.load();
+
+    expect(await sync.sync()).toBe(false);
+
+    expect(auth.user()).toBeNull();
+    expect(sync.accountGone()).toBe(true);
+    expect(sync.state()).toMatchObject({ status: 'error', message: expect.stringContaining('eliminó') });
+    expect(tasks.tasks()).toEqual([]);
+    expect(api.getTasks).toHaveBeenCalledTimes(1);
+    expect(await sync.sync()).toBe(false);
+    expect(api.getTasks).toHaveBeenCalledTimes(1);
+
+    sync.reset();
+    expect(sync.accountGone()).toBe(false);
   });
 
   it('sin sesión no sincroniza', async () => {

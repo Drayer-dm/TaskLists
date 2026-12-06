@@ -1,9 +1,21 @@
 import type { Locator, Page } from '@playwright/test';
 
-import { API_URL, addTask, CORS, expect, register, syncKey, taskRow, test, uniqueUser } from './fixtures';
+import {
+  addTask,
+  API_URL,
+  APP_ORIGIN,
+  CORS,
+  createEmulatorUser,
+  emulatorIdToken,
+  expect,
+  login,
+  register,
+  taskRow,
+  test,
+} from './fixtures';
 
 // Integración con servicios web: importación desde DummyJSON (simulada), y
-// sincronización con la API propia REAL (node api/server.mjs).
+// sincronización con la API propia REAL (node api/server.mjs --demo) y tokens del emulador de Firebase Auth.
 
 const syncStatus = (page: Page): Locator => page.locator('app-sync-status [role="status"]');
 
@@ -29,7 +41,6 @@ test.describe('Importar desde API externa (DummyJSON)', () => {
     await page.getByRole('button', { name: 'Importar tareas' }).click();
     const headers = (await request).headers();
     expect(headers['authorization']).toBeUndefined();
-    expect(headers['x-tasklist-user']).toBeUndefined();
   });
 
   test('si la API falla, avisa y la lista no cambia', async ({ page }) => {
@@ -63,36 +74,58 @@ test.describe('Importar desde API externa (DummyJSON)', () => {
 
 test.describe('Sincronización con la API propia', () => {
   test('al entrar sincroniza y cada cambio se guarda en el servidor', async ({ page, request }) => {
-    const user = await register(page);
+    const email = await register(page);
     await expect(syncStatus(page)).toContainText('Sincronizado');
 
     await addTask(page, 'Guardada en la nube', 'Sincronización automática');
     await expect(syncStatus(page)).toContainText('Sincronizado');
 
-    // Se consulta la API directamente: la tarea quedó guardada de forma remota
+    // Se consulta la API directamente con un ID token del mismo usuario: la tarea quedó guardada de forma remota
+    const token = await emulatorIdToken(request, email);
     await expect(async () => {
-      const response = await request.get(`${API_URL}/tasks`, {
-        headers: { Authorization: `Bearer ${syncKey(user)}`, 'X-TaskList-User': user },
-      });
+      const response = await request.get(`${API_URL}/tasks`, { headers: { Authorization: `Bearer ${token}` } });
       expect(response.status()).toBe(200);
       const body = await response.json();
       expect(body.tasks.map((task: { title: string }) => task.title)).toContain('Guardada en la nube');
     }).toPass();
   });
 
-  test('la API rechaza credenciales incorrectas (401)', async ({ request }) => {
-    const user = uniqueUser();
-    await request.get(`${API_URL}/tasks`, {
-      headers: { Authorization: `Bearer ${syncKey(user)}`, 'X-TaskList-User': user },
+  test('la API rechaza peticiones sin token o con un token inválido (401)', async ({ request }) => {
+    const sinToken = await request.get(`${API_URL}/tasks`);
+    expect(sinToken.status()).toBe(401);
+    const invalido = await request.get(`${API_URL}/tasks`, { headers: { Authorization: 'Bearer token-inventado' } });
+    expect(invalido.status()).toBe(401);
+    const sinPrefijo = await request.get(`${API_URL}/tasks`, { headers: { Authorization: 'otra-cosa' } });
+    expect(sinPrefijo.status()).toBe(401);
+  });
+
+  test('cada usuario solo ve sus tareas en la API (aislamiento por uid)', async ({ request }) => {
+    const ana = await createEmulatorUser(request);
+    const luis = await createEmulatorUser(request);
+    const headersAna = { Authorization: `Bearer ${ana.idToken}` };
+
+    const inicial = await request.get(`${API_URL}/tasks`, { headers: headersAna });
+    expect(inicial.status()).toBe(200);
+    const ahora = new Date().toISOString();
+    const guardado = await request.put(`${API_URL}/tasks`, {
+      headers: { ...headersAna, 'If-Match': inicial.headers()['etag'] },
+      data: {
+        tasks: [{ id: 1, title: 'Solo de Ana', description: 'Privada', createdAt: ahora, updatedAt: ahora }],
+        deleted: [],
+      },
     });
-    const response = await request.get(`${API_URL}/tasks`, {
-      headers: { Authorization: `Bearer ${syncKey(user, 'otra-clave')}`, 'X-TaskList-User': user },
-    });
-    expect(response.status()).toBe(401);
+    expect(guardado.status()).toBe(200);
+
+    const deAna = await (await request.get(`${API_URL}/tasks`, { headers: headersAna })).json();
+    expect(deAna.tasks.map((task: { title: string }) => task.title)).toContain('Solo de Ana');
+
+    const deLuis = await request.get(`${API_URL}/tasks`, { headers: { Authorization: `Bearer ${luis.idToken}` } });
+    expect(deLuis.status()).toBe(200);
+    expect((await deLuis.json()).tasks).toEqual([]);
   });
 
   test('otro dispositivo con la misma cuenta recibe las tareas', async ({ page, browser }) => {
-    const user = await register(page);
+    const email = await register(page);
     await addTask(page, 'Creada en el celular 1', 'Debe llegar al celular 2');
     await expect(syncStatus(page)).toContainText('Sincronizado');
     await expect(async () => {
@@ -100,13 +133,13 @@ test.describe('Sincronización con la API propia', () => {
       await expect(syncStatus(page)).toContainText('Sincronizado', { timeout: 2_000 });
     }).toPass();
 
-    // "Celular 2": otro navegador, sin datos locales. La cuenta se crea con el mismo usuario y clave
+    // "Celular 2": otro navegador, sin datos locales. Inicia sesión con el mismo correo y clave
     const other = await browser.newContext({
       geolocation: { latitude: -33.4378, longitude: -70.6505 },
       permissions: ['geolocation'],
     });
     const page2 = await other.newPage();
-    await register(page2, user);
+    await login(page2, email);
     await expect(taskRow(page2, 'Creada en el celular 1')).toBeVisible();
     await other.close();
   });
@@ -134,14 +167,14 @@ test.describe('Sincronización con la API propia', () => {
         ? route.fulfill({
             status: 204,
             headers: {
-              'Access-Control-Allow-Origin': 'http://localhost:4200',
+              'Access-Control-Allow-Origin': APP_ORIGIN,
               'Access-Control-Allow-Methods': 'GET, PUT, OPTIONS',
-              'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-Match, X-TaskList-User',
+              'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-Match',
             },
           })
         : route.fulfill({
             status: 500,
-            headers: { 'Access-Control-Allow-Origin': 'http://localhost:4200' },
+            headers: { 'Access-Control-Allow-Origin': APP_ORIGIN },
             json: { error: 'Error interno del servidor.' },
           }),
     );

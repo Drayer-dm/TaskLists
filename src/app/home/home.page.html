@@ -83,6 +83,12 @@
     <section boardMain>
       <app-section-heading label="Tareas" [count]="tasks().length" />
 
+      @if (storageError()) {
+      <p class="storage-error" role="alert">
+        No se pudieron abrir tus tareas guardadas. Se reintentará solo; mientras tanto no se puede guardar nada.
+      </p>
+      }
+
       <!-- Servicios web: estado de la sincronización, sincronizar ahora e importar desde la API -->
       <div class="sync-bar">
         <app-sync-status [state]="syncState()" />

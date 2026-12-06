@@ -46,7 +46,13 @@ export class SyncService {
   private running: Promise<boolean> | null = null;
   private runAgain = false;
 
+  /** true cuando el servidor dijo 410: la cuenta se eliminó desde otro dispositivo y la sesión local se cerró */
+  private readonly goneSignal = signal(false);
+  readonly accountGone = this.goneSignal.asReadonly();
+
   constructor() {
+    // Eliminar la cuenta espera a la sincronización en curso antes de borrar en el servidor
+    this.auth.addDeleteAccountHooks({ beforeDelete: () => this.whenIdle() });
     // Patrón Observer: cada cambio local (agregar, editar, borrar, importar) programa un envío
     effect(() => {
       if (this.taskService.changes() > 0) {
@@ -82,10 +88,23 @@ export class SyncService {
     return this.running;
   }
 
+  /** La sincronización en curso (siempre se resuelve, aunque falle) o una promesa ya resuelta */
+  whenIdle(): Promise<void> {
+    clearTimeout(this.timer);
+    this.runAgain = false;
+    return this.running
+      ? this.running.then(
+          () => undefined,
+          () => undefined,
+        )
+      : Promise.resolve();
+  }
+
   /** Al cerrar sesión: cancela lo programado y vuelve al estado inicial */
   reset(): void {
     clearTimeout(this.timer);
     this.runAgain = false;
+    this.goneSignal.set(false);
     this.stateSignal.set(INITIAL);
   }
 
@@ -112,7 +131,8 @@ export class SyncService {
   private async run(): Promise<boolean> {
     clearTimeout(this.timer);
     const user = this.auth.user();
-    if (!user) {
+    // Eliminando la cuenta: no se envía nada (volvería a crear datos en el servidor que se acaban de borrar)
+    if (!user || this.auth.deletingAccount()) {
       return false;
     }
     if (!this.network.online()) {
@@ -122,10 +142,25 @@ export class SyncService {
     this.setStatus('syncing', 'Sincronizando…');
     try {
       await this.taskService.load();
+      if (this.taskService.storageError()) {
+        // Las tareas locales no se pudieron abrir: enviar la lista vacía borraría las del servidor
+        this.setStatus('error', 'No se pudo abrir el almacenamiento seguro del dispositivo.');
+        return false;
+      }
       // 2 intentos: si otro dispositivo escribió entre la lectura y el envío (412), se vuelve a mezclar
       for (let attempt = 1; ; attempt++) {
+        if (this.auth.deletingAccount()) {
+          return false;
+        }
         const remote = await this.api.getTasks();
+        // Pudo empezar el borrado de la cuenta mientras se esperaba al servidor
+        if (this.auth.deletingAccount()) {
+          return false;
+        }
         await this.taskService.applyRemote(remote.tasks, remote.deleted);
+        if (this.auth.deletingAccount()) {
+          return false;
+        }
         const { tasks, deleted } = this.taskService.snapshot();
         try {
           await this.api.putTasks(tasks, deleted, remote.version);
@@ -143,11 +178,28 @@ export class SyncService {
       }
     } catch (error) {
       const apiError = toApiError(error);
+      if (apiError.kind === 'gone') {
+        await this.handleAccountGone(user);
+        return false;
+      }
       if (this.auth.user() === user) {
         this.setStatus(apiError.kind === 'offline' ? 'offline' : 'error', apiError.message);
       }
       return false;
     }
+  }
+
+  /** 410: la cuenta ya no existe. Se detiene la sincronización y se cierra la sesión local, sin reintentar. */
+  private async handleAccountGone(user: unknown): Promise<void> {
+    if (this.auth.user() !== user) {
+      return;
+    }
+    clearTimeout(this.timer);
+    this.runAgain = false;
+    await this.auth.logout();
+    this.taskService.clear();
+    this.goneSignal.set(true);
+    this.stateSignal.set({ ...INITIAL, status: 'error', message: 'Esta cuenta se eliminó desde otro dispositivo.' });
   }
 
   private setStatus(status: SyncStatus, message: string): void {

@@ -1,14 +1,19 @@
 import { TestBed } from '@angular/core/testing';
 import { Preferences } from '@capacitor/preferences';
 
-import { CLOUDY, fakeAuth, fakeLocation, fakeWeather, PHOTO, SANTIAGO } from '../../testing/test-helpers';
+import { CLOUDY, fakeAuth, fakeKeyStore, fakeLocation, fakeWeather, PHOTO, SANTIAGO } from '../../testing/test-helpers';
 import type { Task, TaskLocation, TaskWeather } from '../task.model';
 
+import { DATA_KEY_STORE } from './data-key-store';
+import { EncryptedStorageService } from './encrypted-storage.service';
 import { TaskService } from './task.service';
 
 // Pruebas del almacenamiento local: en el navegador (y en estas pruebas) Preferences
 // guarda en localStorage; en Android usa SharedPreferences. El servicio es el mismo.
 describe('TaskService', () => {
+  // Las llaves viven fuera del TestBed: al "reabrir la app" la llave del usuario sigue ahí
+  let keys = new Map<string, CryptoKey>();
+
   /**
    * Crea un servicio nuevo, como si se cerrara y se volviera a abrir la app.
    * El GPS y el clima son falsos: `location` null = sin permiso o sin señal.
@@ -20,12 +25,15 @@ describe('TaskService', () => {
   } = {}) {
     TestBed.resetTestingModule();
     const auth = fakeAuth(user);
-    TestBed.configureTestingModule({ providers: [auth.provider, fakeLocation(location), fakeWeather(weather)] });
+    TestBed.configureTestingModule({
+      providers: [auth.provider, fakeLocation(location), fakeWeather(weather), fakeKeyStore(keys).provider],
+    });
     return { service: TestBed.inject(TaskService), auth };
   }
 
   beforeEach(() => {
     localStorage.clear();
+    keys = new Map();
   });
 
   it('la primera vez carga las 2 tareas de ejemplo', async () => {
@@ -79,7 +87,7 @@ describe('TaskService', () => {
   });
 
   it('con datos dañados en el almacenamiento parte con la lista vacía', async () => {
-    await Preferences.set({ key: 'tasks:ana', value: '{esto no es JSON' });
+    await Preferences.set({ key: 'tareas:v2:ana', value: '{esto no es JSON' });
     const { service } = freshService();
     await service.load();
     expect(service.tasks()).toEqual([]);
@@ -87,10 +95,168 @@ describe('TaskService', () => {
 
   it('descarta las tareas guardadas con forma inválida (datos manipulados)', async () => {
     const valid = { id: 1, title: 'Válida', description: 'ok', createdAt: '2026-11-18T12:00:00.000Z' };
-    await Preferences.set({ key: 'tasks:ana', value: JSON.stringify([valid, { id: 'x' }, { title: 5 }]) });
+    // Cifradas con la llave real del usuario: lo que se descarta es el contenido, no el envoltorio
+    const { service: writer } = freshService();
+    await writer.load();
+    await TestBed.inject(EncryptedStorageService).setJson('ana', 'tareas:v2:ana', [valid, { id: 'x' }, { title: 5 }]);
     const { service } = freshService();
     await service.load();
     expect(service.tasks().map((task) => task.title)).toEqual(['Válida']);
+  });
+
+  describe('cifrado en el dispositivo', () => {
+    it('lo guardado en Preferences no contiene el título, la descripción ni la foto en claro', async () => {
+      const { service } = freshService();
+      await service.add('Título secreto', 'Descripción secreta', PHOTO);
+
+      const { value } = await Preferences.get({ key: 'tareas:v2:ana' });
+      expect(value).not.toBeNull();
+      expect(value).not.toContain('Título secreto');
+      expect(value).not.toContain('Descripción secreta');
+      expect(value).not.toContain('/9j/4AAQ');
+      expect(JSON.parse(value as string)).toEqual({ v: 1, iv: expect.any(String), ct: expect.any(String) });
+    });
+
+    it('un blob manipulado se trata como datos dañados: lista vacía, sin romper ni escribir en consola', async () => {
+      await freshService().service.add('Secreta', 'desc');
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { value } = await Preferences.get({ key: 'tareas:v2:ana' });
+      const blob = JSON.parse(value as string) as { ct: string };
+      blob.ct = (blob.ct[0] === 'A' ? 'B' : 'A') + blob.ct.slice(1);
+      await Preferences.set({ key: 'tareas:v2:ana', value: JSON.stringify(blob) });
+
+      const { service: reopened } = freshService();
+      await reopened.load();
+      expect(reopened.tasks()).toEqual([]);
+      expect(log).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+      log.mockRestore();
+      warn.mockRestore();
+    });
+
+    it('un blob copiado a otro usuario no se descifra', async () => {
+      await freshService({ user: 'ana' }).service.add('Tarea de Ana', 'privada');
+      const { value } = await Preferences.get({ key: 'tareas:v2:ana' });
+      await Preferences.set({ key: 'tareas:v2:pedro', value: value as string });
+
+      const { service: pedro } = freshService({ user: 'pedro' });
+      await pedro.load();
+      expect(pedro.tasks()).toEqual([]);
+    });
+
+    it('si falta la llave, los datos cifrados se tratan como dañados', async () => {
+      await freshService().service.add('Secreta', 'desc');
+      keys.clear();
+      const { service: reopened } = freshService();
+      await reopened.load();
+      expect(reopened.tasks()).toEqual([]);
+    });
+
+    it('con llave existente, tareas en texto plano inyectadas se descartan y no se recifran', async () => {
+      await freshService().service.add('Real', 'desc');
+      const injected = JSON.stringify([
+        { id: 9, title: 'Inyectada', description: 'x', createdAt: '2026-11-18T12:00:00.000Z' },
+      ]);
+      await Preferences.set({ key: 'tareas:v2:ana', value: injected });
+
+      const { service } = freshService();
+      await service.load();
+      expect(service.tasks()).toEqual([]);
+      expect((await Preferences.get({ key: 'tareas:v2:ana' })).value).toBe(injected);
+    });
+
+    it('los datos en texto plano (sin envoltorio) ya no se aceptan: lista vacía y no se recifran', async () => {
+      const plain = JSON.stringify([
+        { id: 7, title: 'Vieja en claro', description: 'ok', createdAt: '2026-11-18T12:00:00.000Z' },
+      ]);
+      await Preferences.set({ key: 'tareas:v2:ana', value: plain });
+
+      const { service } = freshService();
+      await service.load();
+      expect(service.tasks()).toEqual([]);
+      expect(service.storageError()).toBe(false);
+      expect(keys.size).toBe(0);
+      expect((await Preferences.get({ key: 'tareas:v2:ana' })).value).toBe(plain);
+    });
+  });
+
+  describe('si el almacén de llaves falla (Keystore)', () => {
+    let failing = false;
+
+    function flakyService(user = 'ana') {
+      TestBed.resetTestingModule();
+      const real = fakeKeyStore(keys);
+      const store = {
+        get: (uid: string) => (failing ? Promise.reject(new Error('Keystore')) : real.store.get(uid)),
+        create: (uid: string) => (failing ? Promise.reject(new Error('Keystore')) : real.store.create(uid)),
+      };
+      TestBed.configureTestingModule({
+        providers: [
+          fakeAuth(user).provider,
+          fakeLocation(null),
+          fakeWeather(null),
+          { provide: DATA_KEY_STORE, useValue: store },
+        ],
+      });
+      return TestBed.inject(TaskService);
+    }
+
+    beforeEach(() => {
+      failing = false;
+      vi.useFakeTimers();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('no da por cargado al usuario, no guarda ni mezcla, y las tareas guardadas siguen intactas', async () => {
+      await freshService().service.add('Con foto', 'importante', PHOTO);
+      const before = (await Preferences.get({ key: 'tareas:v2:ana' })).value;
+
+      failing = true;
+      const service = flakyService();
+      await service.load();
+      expect(service.storageError()).toBe(true);
+      expect(service.tasks()).toEqual([]);
+
+      expect(await service.add('Nueva', 'x')).toBe(false);
+      expect(await service.update(1, 'a', 'b')).toBe(false);
+      await service.remove(1);
+      await service.setPhoto(1, PHOTO);
+      expect(await service.importDrafts([{ title: 'a', description: 'b' }])).toBe(0);
+      await service.applyRemote([], []);
+      await service.acknowledgeDeleted([1]);
+      expect(service.tasks()).toEqual([]);
+      expect((await Preferences.get({ key: 'tareas:v2:ana' })).value).toBe(before);
+    });
+
+    it('reintenta con espera y, al responder el Keystore, carga lo guardado (con la foto)', async () => {
+      await freshService().service.add('Con foto', 'importante', PHOTO);
+
+      failing = true;
+      const service = flakyService();
+      await service.load();
+      expect(service.storageError()).toBe(true);
+
+      failing = false;
+      await vi.advanceTimersByTimeAsync(5000); // salta el reintento programado...
+      await service.load(); // ...y espera a que termine la lectura en curso
+      expect(service.storageError()).toBe(false);
+      expect(service.tasks().find((t) => t.title === 'Con foto')?.photo).toBe(PHOTO);
+      expect(await service.add('Otra', 'ya funciona')).toBe(true);
+    });
+
+    it('la siguiente llamada a load() también reintenta', async () => {
+      await freshService().service.add('Guardada', 'x');
+      failing = true;
+      const service = flakyService();
+      await service.load();
+      expect(service.storageError()).toBe(true);
+
+      failing = false;
+      await service.load();
+      expect(service.storageError()).toBe(false);
+      expect(service.tasks().some((t) => t.title === 'Guardada')).toBe(true);
+    });
   });
 
   describe('GPS', () => {
@@ -166,6 +332,15 @@ describe('TaskService', () => {
       auth.user.set('ana');
       await service.load();
       expect(service.tasks().some((task) => task.title === 'Tarea de Ana')).toBe(true);
+    });
+
+    it('guarda con el uid y el prefijo nuevo, sin tocar el esquema anterior', async () => {
+      const { service } = freshService({ user: 'uid-ana' });
+      await service.add('Tarea', 'desc');
+      await service.remove(service.tasks()[0].id);
+
+      const { keys } = await Preferences.keys();
+      expect(keys.sort()).toEqual(['tareas-borradas:v2:uid-ana', 'tareas:v2:uid-ana']);
     });
 
     it('sin sesión no hay tareas', async () => {

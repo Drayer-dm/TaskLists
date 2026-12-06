@@ -1,6 +1,6 @@
 import { $, expect } from '@wdio/globals';
 
-import { registerAndLogin } from '../helpers/auth';
+import { loginWithTestAccount } from '../helpers/auth';
 import { switchToWebview } from '../helpers/context';
 import { denegar } from '../helpers/permisos';
 import { filaTarea, llenarYAgregar, responderExplicacion, ventanaExplicacion } from '../helpers/tareas';
@@ -8,7 +8,7 @@ import { filaTarea, llenarYAgregar, responderExplicacion, ventanaExplicacion } f
 describe('Permiso de ubicación denegado', () => {
   it('la app explica el permiso y, si se deniega, crea la tarea sin ubicación', async () => {
     await switchToWebview();
-    await registerAndLogin();
+    await loginWithTestAccount();
 
     await llenarYAgregar('Tarea sin GPS', 'Permiso denegado');
 

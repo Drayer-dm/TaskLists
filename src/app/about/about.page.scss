@@ -9,6 +9,11 @@
     line-height: 1.7;
   }
 
+  a {
+    color: var(--color-ink);
+    text-decoration: underline;
+  }
+
   ul {
     display: flex;
     flex-wrap: wrap;

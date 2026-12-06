@@ -1,6 +1,6 @@
 import { expect } from '@wdio/globals';
 
-import { registerAndLogin } from '../helpers/auth';
+import { loginWithTestAccount } from '../helpers/auth';
 import { switchToWebview } from '../helpers/context';
 import { setLocation } from '../helpers/gps';
 import { permitir } from '../helpers/permisos';
@@ -10,7 +10,7 @@ describe('GPS', () => {
   it('con una ubicación simulada, la tarea muestra dónde se creó', async () => {
     await setLocation(); // Plaza de Armas de Santiago
     await switchToWebview();
-    await registerAndLogin();
+    await loginWithTestAccount();
 
     await llenarYAgregar('Tarea con GPS', 'Creada en Santiago');
     // 1) explicación de la app; 2) diálogo nativo de Android (vuelve solo al WebView)

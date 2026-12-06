@@ -114,7 +114,49 @@ Herramienta común de la fase 1: el WebView de la app se inspecciona desde el PC
 - Evidencia: salida de `cdp-fetch-net.mjs` antes (`ERR_CLEARTEXT_NOT_PERMITTED`) y después (200). Los scripts de diagnóstico están en `D:\ionic\prueba\EVA_02_Duran_Drayer\diagnostico\`, fuera del repo.
 - Impacto: compatibilidad y seguridad. En un teléfono real con Android 11 la sincronización no funcionaría nunca.
 
-## Incidencias de las pruebas automatizadas en emulador (Appium)
+### D9. Error de red con Google devuelto como 401, y log inyectable
+- Fecha / emulador: 2026-12-05 · sin emulador (revisión de seguridad y pruebas de la API)
+- Síntoma: sin DNS hacia Google, la API responde 401 ("sesión inválida") en lugar de un error de servicio. Además, un token falso podía escribir líneas nuevas en el log.
+- Herramienta: revisión de seguridad final y pruebas con los mensajes reales de `firebase-admin`.
+- Causa: `clasificarErrorVerificador` buscaba "Error fetching" en el mensaje completo. Sin DNS, el mensaje es "Error while making request: getaddrinfo ENOTFOUND" y acababa en 401. Además, el mensaje incluye el `aud` del token, que controla el atacante, y se escribía tal cual en el log.
+- Solución: `clasificarErrorVerificador` compara el inicio del mensaje (`startsWith`) con prefijos conocidos: red → 503 y token → 401. El log escribe solo el código de error.
+- Verificación: pruebas con los mensajes reales (ENOTFOUND, timeout y claves públicas) y con un `aud` malicioso. Resultado: 401, y el log no tiene saltos de línea.
+- Evidencia: no aplica, sin emulador.
+- Impacto: seguridad.
+
+### D10. Un fallo pasajero del Keystore podía borrar las tareas locales
+- Fecha / emulador: 2026-12-05 · sin emulador (revisión de seguridad y pruebas unitarias)
+- Síntoma: al abrir la app, el Keystore falla una vez. La lectura sale como "dañada" y la lista queda vacía. La siguiente sincronización sobrescribe el archivo cifrado. Las fotos, que no se sincronizan, se pierden.
+- Herramienta: revisión de seguridad final y pruebas unitarias con el Keystore simulado.
+- Causa: un fallo del Keystore se leía como dato dañado (`corrupt`), así que la app seguía como si no hubiera datos.
+- Solución: estado `unavailable`, distinto de `corrupt`. Con `unavailable` no se da la lista por cargada, se bloquean los guardados y la sincronización, se reintenta cada 5 s y Home muestra un aviso. Un `invalidData` de la llave cuenta como "sin llave", y un `osError`, como `unavailable`.
+- Verificación: pruebas unitarias que simulan el Keystore roto y después recuperado. El blob cifrado queda intacto y las fotos se recuperan.
+- Evidencia: no aplica, sin emulador.
+- Impacto: estabilidad y pérdida de datos.
+
+### D11. Datos recreados en el servidor después de eliminar la cuenta
+- Fecha / emulador: 2026-12-05 · sin emulador (revisión de seguridad final y pruebas de la API)
+- Síntoma: otro dispositivo con un ID token todavía válido hace `GET`, recibe la versión 0 y después hace `PUT` con `If-Match: "0"`. Las tareas vuelven a aparecer. Los tokens duran 1 h y no se comprueba la revocación.
+- Herramienta: revisión de seguridad final y pruebas de la API (`npm run test:api`).
+- Causa: el servidor no recordaba las cuentas eliminadas. Además, en `PUT` se comprobaba la versión antes de leer el cuerpo (carrera TOCTOU), así que dos peticiones podían pasar la comprobación a la vez.
+- Solución:
+  - Servidor: lápidas `deletedUids` (410 Gone durante 2 h). En `PUT`, la comprobación y la escritura se hacen sin ningún `await` entre medias.
+  - Cliente: se vuelve a comprobar `deletingAccount` antes de cada paso, se espera `whenIdle()` antes del borrado y el 410 se trata como "cuenta eliminada".
+- Verificación: pruebas de la API. `DELETE` seguido de `PUT` responde 410 sin recrear datos. Dos `PUT` concurrentes dan uno 200 y otro 412.
+- Evidencia: no aplica, sin emulador.
+- Impacto: seguridad e integridad de datos.
+
+### D12. Copia temporal de la foto sin cifrar
+- Fecha / emulador: 2026-12-05 · sin emulador (revisión de seguridad final y pruebas unitarias)
+- Síntoma: la caché de la app puede guardar una copia del JPEG sin cifrar.
+- Herramienta: revisión de seguridad final y pruebas unitarias.
+- Causa: `@capacitor/camera` deja en la caché de la app el JPEG que devuelve en `uri`. La app nunca lo borraba, aunque la política dice que las fotos van cifradas.
+- Solución: tras comprimir la foto, la app borra ese archivo con `deleteFile` de `@capacitor/filesystem`. Lo hace también si la foto no es válida.
+- Verificación: pruebas unitarias. `[PENDIENTE: comprobación en el emulador con adb shell run-as io.ionic.starter ls -lR cache files]`
+- Evidencia: no aplica, sin emulador.
+- Impacto: seguridad.
+
+## Incidencias de las pruebas automatizadas (Appium, unitarias y auditoría)
 
 Son fallos de las propias pruebas, no de la app, encontrados al ejecutarlas por primera vez en el emulador.
 
@@ -150,8 +192,43 @@ Son fallos de las propias pruebas, no de la app, encontrados al ejecutarlas por 
 - Al verificarlo apareció otro fallo, ya presente: `npm run test:android` no arrancaba (`ERR_PACKAGE_PATH_NOT_EXPORTED`), porque `run-all.mjs` buscaba `@wdio/cli/package.json` y el paquete solo exporta `"."`. Ahora toma `node_modules/@wdio/cli/bin/wdio.js` desde la raíz del repo y avisa si no existe. Hasta entonces las baterías se habían lanzado emulador a emulador con `wdio run`. También se silencia el stderr de `adb` en `run-all.mjs`: al apagar cada emulador salía "could not connect to TCP port 5554", que ya se capturaba con try/catch.
 - Verificación: `npm run test:android`, con los 3 emuladores apagados y arranque en frío, da **OK en los 3 en 22 min 23 s** (API 37: 6 min 3 s; API 34: 8 min 23 s; API 30: 7 min 56 s), con 7 aprobadas y 1 omitida en cada uno. Primer WebView tras el arranque en frío: **41,4 s (API 37), 71,3 s (API 34) y 43,3 s (API 30)**; en las specs siguientes, entre 0,3 y 1,7 s. El 71,3 s del API 34 habría fallado con el margen anterior de 60 s, lo que confirma la causa.
 
+### P4. Prueba unitaria intermitente de `AuthService`
+- Fecha / emulador: 2026-12-05 · sin emulador (pruebas unitarias)
+- Síntoma: en algunas ejecuciones fallan las pruebas de inicialización, porque el `vi.mock('firebase/auth')` no se aplica. Ejecutado solo, el archivo pasaba siempre.
+- Herramienta: repetición de las pruebas y ejecución del spec por separado.
+- Causa: el builder de Angular empaqueta los specs. Según el orden de carga, el módulo real de Firebase llegaba antes que el mock.
+- Solución: el SDK se inyecta con un `InjectionToken` (`FIREBASE_AUTH_API`) y el spec usa un doble. No queda ningún `vi.mock` en `src/`.
+- Verificación: 5 de 5 ejecuciones en verde del programador y 2 de 2 del jefe.
+
+### P5. El escaneo de ZAP terminaba bien sin enviar peticiones autenticadas
+- Fecha / emulador: 2026-12-05 · sin emulador (escaneo de OWASP ZAP contra la API)
+- Síntoma: el escaneo terminaba sin error, pero no enviaba ninguna petición autenticada.
+- Herramienta: conteo de las peticiones que recibe la API.
+- Causa: con las opciones `-z "-config replacer..."` el escaneo no llegaba a enviar peticiones.
+- Solución: un gancho de ZAP (`--hook`) que inyecta el token.
+- Verificación: 1.604 peticiones recibidas en total y 0 alertas altas o medias (`docs/u3/auditoria/zap.md`).
+
+### P6. Appium: "API key not valid" en los 3 emuladores, aunque la clave funcionaba en todo lo demás
+- Fecha / emulador: 2026-12-05 · los 3 AVD (`npm run test:android`), proyecto Firebase real
+- Síntoma: en dos baterías seguidas, todas las pruebas que inician sesión fallan con `Firebase (signInWithPassword): HTTP 400 · API key not valid`. Las de humo pasan. La misma llamada REST, hecha a mano desde Node (y desde el propio helper con `tsx`) con un correo inexistente, responde `INVALID_LOGIN_CREDENTIALS`: la clave es válida.
+- Herramienta: comparación de los valores de `.env` tal como los leen `node:util` `parseEnv` y `dotenv`, sin imprimirlos (solo "coinciden: sí/no" y la forma: comillas, coma final), y lectura de `@wdio/cli` (`import "dotenv/config"`).
+- Causa: al pegar la configuración desde la consola de Firebase, tres líneas quedaron con formato de JavaScript (`CLAVE="valor",`). El lector de Node quita las comillas y lo que sigue, así que la app (`generar-config-firebase.mjs`), la API y las comprobaciones manuales usaban la clave correcta. WebdriverIO, en cambio, carga `.env` con dotenv **antes** de `wdio.conf.ts`. Dotenv conserva `"valor",` tal cual, y `process.loadEnvFile` ya no pisa variables existentes, así que los workers enviaban a Firebase una clave con comillas y coma.
+- Solución: `.env` normalizado a `CLAVE=valor` con exactamente los mismos valores que da el lector de Node, y `wdio.conf.ts` vuelve a leer `.env` con `parseEnv` y lo impone sobre lo que haya dejado dotenv.
+- Verificación: tercera batería (22:00 aprox.): el inicio de sesión funciona en los 3 emuladores, y API 37 y API 30 pasan 8/8 (más la cámara omitida). La tableta falla solo por P7.
+- Lección: dos componentes que leen el mismo archivo con parsers distintos pueden ver valores distintos. Un fallo que solo aparece "dentro de la herramienta" se busca comparando el entorno de esa herramienta, no el archivo.
+
+### P7. Tableta: "element did not become interactable" al eliminar la cuenta desde la interfaz
+- Fecha / emulador: 2026-12-05 · `Tablet_API_34` (2560×1600). En los teléfonos de API 37 y 30 la misma prueba pasa.
+- Síntoma: `deleteAccountFromUi` falla en su primer paso, `$('app-home ion-menu-button').click()`, con `element did not become interactable`.
+- Herramienta: la pila de WebdriverIO (`e2e-android/helpers/auth.ts`) y la comparación entre emuladores. Solo falla el de pantalla ancha.
+- Causa: en pantallas anchas Ionic usa *split pane*: el menú lateral queda siempre visible y el botón de menú se oculta. La prueba suponía la disposición de teléfono.
+- Solución: el helper pulsa el botón de menú solo si está visible y, si no, va directo a la entrada "Privacidad, permisos y condiciones" del menú ya abierto.
+- Verificación: la tableta, repetida con el arreglo, pasa 8/8 más la cámara omitida (7 min 35 s), incluida la eliminación de la cuenta desde la interfaz.
+- Lección: probar en dos tamaños de pantalla detecta supuestos de diseño que en un solo emulador pasarían desapercibidos.
+
 ### Pendientes de la fase 1
 - H3: observado en Android 11 (D7) y en Android 14 (`Tablet_API_34`, WebView 113): en los dos sale el aviso y, tras actualizar el WebView, la app arranca.
 - Candidato visual (tableta): en 2560×1600 el formulario de login ocupa la mitad izquierda y deja vacía la mitad derecha. No está centrado (`capturas/fase1-api34-webview158-actualizado.png`).
 - Candidato visual: el título "TaskList" de la cabecera sale comprimido en horizontal (ver las capturas). También pasa en Android 11 con WebView 139 (`capturas/fase1-api30-webview-actualizado.png`), así que no depende de la versión. Hay que comprobar si ocurre en el navegador.
 - Candidato visual: en el login, la pestaña inactiva "CREAR CUENTA" parece usar otra tipografía, más ancha, que la activa "INGRESAR" (misma captura).
+- Casos nuevos de la fase 2 (2026-12-05): D9 a D12 y P4 y P5, en sus entradas. Falta la comprobación en el emulador de D12 (caché).

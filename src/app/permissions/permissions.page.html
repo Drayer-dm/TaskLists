@@ -3,13 +3,13 @@
     <ion-buttons slot="start">
       <ion-menu-button />
     </ion-buttons>
-    <ion-title>Permisos</ion-title>
+    <ion-title>Privacidad y permisos</ion-title>
   </ion-toolbar>
 </ion-header>
 
 <ion-content [fullscreen]="true">
   <app-page-template>
-    <app-board-header pageHeader eyebrow="Privacidad" heading="Permisos de la app" />
+    <app-board-header pageHeader eyebrow="Privacidad" heading="Privacidad, permisos y condiciones" />
 
     <section pageMain>
       <app-section-heading label="Periféricos" [count]="kinds.length" />
@@ -57,6 +57,26 @@
         <li>{{ practice }}</li>
         }
       </ul>
+      <p class="policy-link">
+        <a routerLink="/privacidad">Leer la política completa</a>
+        (privacidad, permisos y condiciones de uso).
+      </p>
+    </section>
+
+    <section pageMain class="account">
+      <app-section-heading label="Tu cuenta" />
+      <p>
+        Puedes eliminar tu cuenta cuando quieras. Se borran tus tareas del servidor y de este teléfono, la llave de
+        cifrado y tu cuenta de Firebase. Esta acción no se puede deshacer.
+      </p>
+      @if (deleteError()) {
+      <p class="error" role="alert">{{ deleteError() }}</p>
+      }
+      <ion-button color="danger" fill="outline" [disabled]="deleting()" (click)="confirmDeleteAccount()">
+        @if (deleting()) {
+        <ion-spinner slot="start" name="crescent"></ion-spinner>
+        Eliminando… } @else { Eliminar mi cuenta }
+      </ion-button>
     </section>
   </app-page-template>
 </ion-content>

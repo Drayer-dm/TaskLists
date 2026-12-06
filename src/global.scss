@@ -313,3 +313,9 @@ ion-toast.task-toast {
   --max-width: 440px;
   font-family: var(--font-family);
 }
+
+// Diálogo de "Eliminar mi cuenta": el botón destructivo se ve en rojo (el ion-alert vive fuera de la página)
+.delete-account-alert .alert-button-role-destructive {
+  color: var(--ion-color-danger);
+  font-weight: 600;
+}

@@ -1,6 +1,7 @@
 import type { Options } from '@wdio/types';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 
 import { adb, sessionUdid } from './helpers/adb';
 import { API_HTTPS_PORT, startApi, stopApi } from './helpers/api';
@@ -15,6 +16,26 @@ import { waitForAppWebview } from './helpers/context';
  */
 
 const RAIZ = process.cwd();
+
+/*
+ * Cuenta de prueba (proyecto Firebase REAL) y clave de la API REST de Firebase, desde .env (fuera de git).
+ * loadEnvFile no pisa las variables que ya estén definidas en el entorno.
+ */
+const ENV = resolve(RAIZ, '.env');
+// @wdio/cli ya cargó .env con dotenv, que NO quita comillas ni comas finales como el lector de Node
+// (`"AIza...",` llegaba tal cual y Firebase respondía "API key not valid", bitácora P6). Se vuelve a
+// leer con el lector de Node, el mismo que usan la app (generar-config-firebase) y la API, y se impone.
+if (existsSync(ENV)) Object.assign(process.env, parseEnv(readFileSync(ENV, 'utf8')));
+const FALTAN = ['E2E_EMAIL', 'E2E_PASSWORD', 'FIREBASE_API_KEY'].filter((clave) => !(process.env[clave] ?? '').trim());
+if (FALTAN.length > 0) {
+  throw new Error(
+    `Faltan variables en .env: ${FALTAN.join(', ')}. Las pruebas de Android usan el proyecto real de Firebase y una ` +
+      'cuenta de prueba: copia .env.example a .env y rellénalas (ver e2e-android/README.md).',
+  );
+}
+
+/** Filtro de logs de Appium: oculta lo que se escribe en los campos (contraseñas) en e2e-android/logs/wdio-appium.log */
+const FILTRO_LOGS_APPIUM = resolve(RAIZ, 'e2e-android/appium-log-filters.json');
 
 /** Emulador a usar (nombre del AVD). Por defecto el de Android 17, el único con un WebView actual. */
 const AVD = process.env['AVD'] ?? 'Medium_Phone_API_37.0';
@@ -63,7 +84,10 @@ export const config: Options.Testrunner & { capabilities: WebdriverIO.Capabiliti
     },
   ],
 
-  logLevel: 'info',
+  // 'warn' en vez de 'info': con 'info' WebdriverIO registraba cada comando con sus argumentos, y por eso en
+  // e2e-android/logs/*.log quedaba en claro lo escrito en los campos (elementSendKeys(..., "clave...")).
+  // Además las contraseñas se escriben con setValue(..., { mask: true }) (ver helpers/auth.ts).
+  logLevel: 'warn',
   outputDir: resolve(RAIZ, 'e2e-android/logs'),
   waitforTimeout: 15_000,
   // La sesión espera al arranque del emulador: el valor por defecto (120 s) se queda corto
@@ -85,6 +109,9 @@ export const config: Options.Testrunner & { capabilities: WebdriverIO.Capabiliti
           // ella no se puede entrar al contexto WEBVIEW de los emuladores antiguos.
           // Solo afecta a ese driver y no abre ninguna otra puerta (adb_shell, etc.).
           allowInsecure: 'uiautomator2:chromedriver_autodownload',
+          // El propio Appium registra el cuerpo de cada petición ([HTTP] --> POST .../value {"text":"..."}):
+          // este filtro lo sustituye por **SECURE** antes de escribir wdio-appium.log
+          logFilters: FILTRO_LOGS_APPIUM,
         },
         appiumStartTimeout: 60_000,
       },

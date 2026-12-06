@@ -42,6 +42,7 @@ export function parseSnapshot(body: unknown): RemoteSnapshot {
  * Cliente de la API propia de sincronización (carpeta api/ del proyecto).
  *   GET /api/tasks  → tareas del usuario + versión
  *   PUT /api/tasks  → reemplaza las tareas (con If-Match: versión leída)
+ *   DELETE /api/tasks → borra todos los datos del usuario (eliminar cuenta)
  * La llave del usuario la agrega authInterceptor; timeout y reintentos,
  * resilienceInterceptor. Este servicio sólo arma la petición y valida la respuesta.
  */
@@ -54,6 +55,18 @@ export class TaskApiService {
     try {
       const body = await firstValueFrom(this.http.get<unknown>(`${this.config.baseUrl}/tasks`));
       return parseSnapshot(body);
+    } catch (error) {
+      throw toApiError(error);
+    }
+  }
+
+  /**
+   * Borra del servidor TODOS los datos del usuario (eliminar cuenta). El servidor responde 204 y solo
+   * mira el uid del token. Es idempotente: repetirla (reintento) no hace daño.
+   */
+  async deleteAllTasks(): Promise<void> {
+    try {
+      await firstValueFrom(this.http.delete<unknown>(`${this.config.baseUrl}/tasks`));
     } catch (error) {
       throw toApiError(error);
     }

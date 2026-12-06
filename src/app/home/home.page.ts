@@ -114,6 +114,8 @@ export class HomePage {
   private readonly importService = inject(TodoImportService);
   readonly tasks = this.taskService.tasks;
   readonly syncState = this.syncService.state;
+  /** true si el almacén de llaves falló: las tareas no se pueden abrir ni guardar por ahora */
+  readonly storageError = this.taskService.storageError;
 
   // Variables para el formulario
   newTitle: string = '';

@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import type { ComponentFixture } from '@angular/core/testing';
 import { TestBed } from '@angular/core/testing';
 
-import { fakeAuth, fakeLocation, fakeWeather, PHOTO, SANTIAGO } from '../../testing/test-helpers';
+import { fakeAuth, fakeKeyStore, fakeLocation, fakeWeather, PHOTO, SANTIAGO } from '../../testing/test-helpers';
 import { TodoImportService } from '../api/todo-import.service';
 import type { PhotoResult } from '../services/camera.service';
 import { CameraService } from '../services/camera.service';
@@ -31,6 +31,7 @@ describe('HomePage', () => {
       providers: [
         fakeAuth('ana').provider,
         fakeLocation(SANTIAGO),
+        fakeKeyStore().provider,
         fakeWeather(null),
         { provide: CameraService, useValue: camera },
         { provide: TodoImportService, useValue: importer },

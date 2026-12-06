@@ -90,3 +90,14 @@ appium*.log
 *.key
 *.pem
 /android/app/src/debug/res/raw/api_local_cert.crt
+
+# Variables de entorno (configuración de Firebase y cuentas de prueba): nunca en git
+.env
+.env.*
+!.env.example
+
+# Configuración de Firebase generada desde .env (scripts/generar-config-firebase.mjs)
+/src/environments/firebase.generated.ts
+
+# Salida de los scripts de auditoría (informes completos; los resúmenes van en docs/u3/auditoria/)
+/auditoria-salida/

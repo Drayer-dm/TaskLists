@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, effect, inject } from '@angular/core';
 import {
   IonApp,
   IonRouterOutlet,
@@ -18,6 +18,7 @@ import {
 import { informationCircleOutline, listOutline, logOutOutline, shieldCheckmarkOutline } from 'ionicons/icons';
 
 import { AuthService } from './services/auth.service';
+import { purgeLegacyData } from './services/legacy-cleanup';
 import { SyncService } from './services/sync.service';
 import { TaskService } from './services/task.service';
 import { SectionLabelComponent } from './ui/atoms';
@@ -57,14 +58,28 @@ export class AppComponent {
   /** Opciones del menú. El ícono va como dato: no necesita addIcons(). */
   readonly links: MenuLink[] = [
     { label: 'Tareas', url: '/home', icon: listOutline },
-    { label: 'Permisos y privacidad', url: '/permisos', icon: shieldCheckmarkOutline },
+    { label: 'Privacidad, permisos y condiciones', url: '/permisos', icon: shieldCheckmarkOutline },
     { label: 'Acerca de', url: '/about', icon: informationCircleOutline },
   ];
 
   protected readonly logoutIcon = logOutOutline;
 
   constructor() {
-    void this.auth.restore();
+    // El servidor dijo 410 (cuenta eliminada en otro dispositivo): SyncService ya cerró la sesión; se vuelve al login
+    effect(() => {
+      if (this.sync.accountGone()) {
+        void this.navCtrl
+          .navigateRoot('/login', { queryParams: { cuenta: 'inexistente' } })
+          .then(() => this.sync.reset());
+      }
+    });
+    // Una sola vez: borra las cuentas y tareas del esquema anterior (sin cifrar) y después restaura la sesión.
+    // Es un orden entre estas dos tareas; el resto de la app (login, TaskService) no espera a la limpieza.
+    // Si la limpieza falla, la sesión se restaura igual y el error no queda sin capturar.
+    void purgeLegacyData()
+      .catch(() => undefined)
+      .then(() => this.auth.restore())
+      .catch(() => undefined);
   }
 
   /** Cierra la sesión y vuelve al login sin dejar las tareas del usuario en pantalla */

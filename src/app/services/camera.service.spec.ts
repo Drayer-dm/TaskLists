@@ -5,7 +5,7 @@ import type { PermissionState } from '@capacitor/core';
 import { Capacitor } from '@capacitor/core';
 
 import type { CameraApi } from './camera.service';
-import { CAMERA, CameraService, IMAGE_COMPRESSOR, PHOTO_MAX_LENGTH } from './camera.service';
+import { CAMERA, CameraService, IMAGE_COMPRESSOR, PHOTO_MAX_LENGTH, TEMP_FILE_REMOVER } from './camera.service';
 import { PermissionRationaleService } from './permissions';
 
 // Pruebas de la cámara con un plugin FALSO (igual que el GPS): se prueba la
@@ -32,14 +32,16 @@ function setup(camera: CameraApi, { native = false, accepts = true, compressed =
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(native);
   const compress = vi.fn(async () => compressed);
   const rationale = { explain: vi.fn(async () => accepts) };
+  const removeTemp = vi.fn(async (_uri: string) => undefined);
   TestBed.configureTestingModule({
     providers: [
       { provide: CAMERA, useValue: camera },
       { provide: IMAGE_COMPRESSOR, useValue: compress },
       { provide: PermissionRationaleService, useValue: rationale },
+      { provide: TEMP_FILE_REMOVER, useValue: removeTemp },
     ],
   });
-  return { service: TestBed.inject(CameraService), compress, rationale };
+  return { service: TestBed.inject(CameraService), compress, rationale, removeTemp };
 }
 
 describe('CameraService', () => {
@@ -58,6 +60,51 @@ describe('CameraService', () => {
 
     expect(await service.takePhoto()).toEqual({ status: 'ok', dataUrl: COMPRESSED });
     expect(compress).toHaveBeenCalledWith('blob:foto-original');
+  });
+
+  describe('archivo temporal de la cámara (JPEG sin cifrar)', () => {
+    const NATIVE_PHOTO = {
+      type: MediaType.Photo,
+      uri: '/data/user/0/io.ionic.starter/cache/foto.jpg',
+      webPath: 'http://localhost/_capacitor_file_/data/user/0/io.ionic.starter/cache/foto.jpg',
+      saved: false,
+    } as MediaResult;
+
+    it('en el teléfono lo borra después de comprimir', async () => {
+      const camera = fakeCamera();
+      camera.takePhoto.mockResolvedValue(NATIVE_PHOTO);
+      const { service, compress, removeTemp } = setup(camera, { native: true });
+      const order: string[] = [];
+      compress.mockImplementation(async () => (order.push('comprimir'), COMPRESSED));
+      removeTemp.mockImplementation(async () => void order.push('borrar'));
+
+      expect(await service.takePhoto()).toEqual({ status: 'ok', dataUrl: COMPRESSED });
+
+      expect(removeTemp).toHaveBeenCalledWith(NATIVE_PHOTO.uri);
+      expect(order).toEqual(['comprimir', 'borrar']);
+    });
+
+    it('lo borra también si la foto no es válida', async () => {
+      const camera = fakeCamera();
+      camera.takePhoto.mockResolvedValue(NATIVE_PHOTO);
+      const { service, removeTemp } = setup(camera, { native: true, compressed: 'data:text/html;base64,AAAA' });
+
+      expect((await service.takePhoto()).status).toBe('error');
+      expect(removeTemp).toHaveBeenCalledWith(NATIVE_PHOTO.uri);
+    });
+
+    it('no borra nada en el navegador ni rutas que no son archivos locales', async () => {
+      const web = setup(fakeCamera(), { native: false });
+      await web.service.takePhoto();
+      expect(web.removeTemp).not.toHaveBeenCalled();
+
+      TestBed.resetTestingModule();
+      const camera = fakeCamera();
+      camera.takePhoto.mockResolvedValue({ ...NATIVE_PHOTO, uri: 'content://media/external/1' });
+      const native = setup(camera, { native: true });
+      await native.service.takePhoto();
+      expect(native.removeTemp).not.toHaveBeenCalled();
+    });
   });
 
   it('pide la foto reducida, con orientación corregida y sin guardarla en la galería', async () => {

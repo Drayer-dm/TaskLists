@@ -52,3 +52,42 @@ ion-segment-button {
   line-height: 1.5;
   color: var(--color-muted);
 }
+
+.notice {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-strong);
+  border-radius: var(--radius-card);
+  font-size: 0.875rem;
+}
+
+// Casilla de consentimiento + enlace para leer la política
+.consent {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+ion-checkbox {
+  --size: 22px;
+  --checkbox-background-checked: var(--color-ink);
+  --border-color-checked: var(--color-ink);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+// Botón con aspecto de enlace (área táctil de 44 px)
+.link {
+  justify-self: start;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  text-decoration: underline;
+  color: var(--color-ink);
+  cursor: pointer;
+}

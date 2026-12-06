@@ -9,9 +9,18 @@ permisos son diálogos nativos de Android, así que cada prueba cambia entre el 
 - Node 26, Appium 4 global (`appium` en el PATH) con el driver `uiautomator2`.
 - Variables de entorno: `ANDROID_HOME` (SDK), `ANDROID_AVD_HOME` y `JAVA_HOME` (JDK 21).
 - Emuladores creados: `Medium_Phone_API_37.0`, `Tablet_API_34` y `Pixel_4_API_30`.
+- **`.env`** (copia de `.env.example`, fuera de git) con la configuración del **proyecto real** de Firebase
+  (`FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`) y la **cuenta de prueba**
+  (`E2E_EMAIL`, `E2E_PASSWORD`, creada de antemano en la consola de Firebase). `wdio.conf.ts` carga el `.env` y falla con
+  un mensaje claro si faltan `E2E_EMAIL`, `E2E_PASSWORD` o `FIREBASE_API_KEY`. Estas pruebas NO usan el emulador de
+  Firebase (en Android solo hablaría HTTP sin cifrar).
+- **API real** arrancada con `npm run api` (sin `--demo`, con el mismo `.env`): hace falta el HTTPS del 3443. Si no hay
+  ninguna, `wdio.conf.ts` levanta una con base de datos temporal. Las pruebas la usan para vaciar la lista de la cuenta de
+  prueba antes de cada spec.
 - Certificado local de la API (una vez por PC): `npm run certs`. Crea `certs/` y la copia pública que el APK de debug
   incluye en `android/app/src/debug/res/raw/`. Sin él, `assembleDebug` falla con "Falta el certificado local de la API".
-- APK de depuración compilado (después de `npm run certs`):
+- APK de depuración compilado con la configuración **de producción** de Firebase (`npm run build` la genera desde `.env`;
+  después de `npm run certs`):
   ```bash
   npm run build && npx cap sync android && (cd android && ./gradlew assembleDebug)
   ```
@@ -47,6 +56,10 @@ Qué hace `wdio.conf.ts` solo:
 - Levanta la API (`node api/server.mjs`: HTTP en 3000 y HTTPS en 3443, base de datos temporal) si no responde ya, y la
   apaga al final solo si la levantó él. Comprueba que el HTTPS responde (verificando el certificado) y, si faltan los
   certificados, falla pidiendo `npm run certs`.
+- Los logs no llevan contraseñas: `logLevel: 'warn'` (con `'info'` WebdriverIO guardaba `elementSendKeys(..., "clave")`),
+  las contraseñas se escriben con `setValue(..., { mask: true })` y Appium arranca con `--log-filters`
+  (`appium-log-filters.json`), que sustituye el cuerpo de las peticiones `.../value` por `**SECURE**` en
+  `wdio-appium.log`.
 - Hace `adb reverse tcp:3443 tcp:3443` antes de cada spec: la app habla con `https://localhost:3443/api` (Android
   bloquea el HTTP sin cifrar). El puerto 3000 ya no se redirige.
 - Al empezar cada sesión espera hasta 4 minutos a que el WebView de la app tenga página (incidencia P3). Tras un arranque
@@ -60,24 +73,26 @@ Qué hace `wdio.conf.ts` solo:
 
 ## Qué cubre cada spec (`specs/`)
 
-| Spec                      | Qué comprueba                                                                                                          |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `smoke.e2e.ts`            | La app arranca, existe el contexto WEBVIEW y se ve el login.                                                           |
-| `auth.e2e.ts`             | Crea una cuenta con usuario único y llega a la lista de tareas.                                                        |
-| `gps.e2e.ts`              | Ubicación simulada (Santiago), explicación de la app, permiso nativo "mientras se usa", la tarea muestra la ubicación. |
-| `permiso-denegado.e2e.ts` | Explicación de la app, permiso nativo "Denegar", la tarea se crea sin ubicación.                                       |
-| `sin-conexion.e2e.ts`     | Sin red (`svc wifi/data disable`) la tarea queda en local; al volver la red, "Sincronizado".                           |
-| `camara.e2e.ts`           | `it.skip` (ver "Qué falta").                                                                                           |
+| Spec                      | Qué comprueba                                                                                                                |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `smoke.e2e.ts`            | La app arranca, existe el contexto WEBVIEW y se ve el login.                                                                 |
+| `auth.e2e.ts`             | Registro: crea desde la interfaz una cuenta `e2e+<marca de tiempo>@example.com`, llega a la lista y **la borra** en `after`. |
+| `gps.e2e.ts`              | Ubicación simulada (Santiago), explicación de la app, permiso nativo "mientras se usa", la tarea muestra la ubicación.       |
+| `permiso-denegado.e2e.ts` | Explicación de la app, permiso nativo "Denegar", la tarea se crea sin ubicación.                                             |
+| `sin-conexion.e2e.ts`     | Sin red (`svc wifi/data disable`) la tarea queda en local; al volver la red, "Sincronizado".                                 |
+| `camara.e2e.ts`           | `it.skip` (ver "Qué falta").                                                                                                 |
 
 ## Helpers (`helpers/`)
 
 - `context.ts`: `switchToWebview()` y `switchToNative()`.
 - `permisos.ts`: `permitir()`, `permitirSoloEstaVez()` y `denegar()`; tabla de `resource-id` por versión de Android.
-- `auth.ts`: `registerAndLogin()` y `login()`. **Es el único archivo que conoce el login**: en la fase 2 el login pasará a
-  Firebase Authentication y solo habrá que cambiar este archivo.
+- `auth.ts`: `loginWithTestAccount()` (cuenta de `.env`; antes vacía su lista en el servidor), `registerNewAccount()`,
+  `deleteTestAccount()` y `resetTestAccountTasks()`. **Es el único archivo que conoce el login de la interfaz.**
+- `firebase.ts`: API REST de Firebase Auth (`signInWithPassword`, `delete`) contra el proyecto real, con `FIREBASE_API_KEY`.
 - `gps.ts`: `setLocation()` (Appium `setGeoLocation`, con `adb emu geo fix` de respaldo).
 - `tareas.ts`: agregar tarea, ventana de explicación de permiso, fila de tarea.
-- `adb.ts` y `api.ts`: llamadas a `adb` y ciclo de vida de la API.
+- `adb.ts` y `api.ts`: llamadas a `adb`, ciclo de vida de la API y `vaciarTareasEnServidor()` (GET + PUT vacío con
+  `If-Match` por `https://localhost:3443/api`, verificando el certificado local con `ca`).
 
 ## Qué falta
 

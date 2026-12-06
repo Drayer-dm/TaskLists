@@ -11,7 +11,7 @@ describe('Humo: la app arranca', () => {
   it('se ve la pantalla de login', async () => {
     await switchToWebview();
     await expect($('ion-segment-button[value="register"]')).toBeDisplayed();
-    await expect($('ion-input[name="username"]')).toBeDisplayed();
+    await expect($('ion-input[name="email"]')).toBeDisplayed();
     await expect($('ion-input[name="password"]')).toBeDisplayed();
     await expect($('ion-button.submit')).toBeDisplayed();
   });

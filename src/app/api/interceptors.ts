@@ -1,7 +1,7 @@
 import type { HttpInterceptorFn } from '@angular/common/http';
 import { HttpErrorResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { retry, throwError, timeout, timer, TimeoutError } from 'rxjs';
+import { from, retry, switchMap, throwError, timeout, timer, TimeoutError } from 'rxjs';
 
 import { AuthService } from '../services/auth.service';
 
@@ -13,21 +13,19 @@ import { API_CONFIG } from './api.config';
  */
 
 /**
- * Agrega las credenciales SÓLO a las peticiones hacia nuestra API.
- * Las APIs de terceros (DummyJSON, Open-Meteo) nunca reciben la llave del usuario.
+ * Agrega el ID token de Firebase del usuario SÓLO a las peticiones hacia nuestra API.
+ * Las APIs de terceros (DummyJSON, Open-Meteo) nunca lo reciben. El servidor lo verifica
+ * y de ahí saca el uid: ya no se envía el usuario aparte.
  */
 export const authInterceptor: HttpInterceptorFn = (request, next) => {
   const config = inject(API_CONFIG);
   const auth = inject(AuthService);
-  const user = auth.user();
-  const key = auth.syncKey();
-  if (!request.url.startsWith(config.baseUrl) || !user || !key) {
+  if (!request.url.startsWith(config.baseUrl)) {
     return next(request);
   }
-  return next(
-    request.clone({
-      setHeaders: { Authorization: `Bearer ${key}`, 'X-TaskList-User': user },
-    }),
+  // El token se pide en cada petición: el SDK lo renueva solo cuando está por caducar
+  return from(auth.idToken()).pipe(
+    switchMap((token) => next(token ? request.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : request)),
   );
 };
 

@@ -1,5 +1,6 @@
 import type { ComponentFixture } from '@angular/core/testing';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 
 import { ARCHITECTURE, PATTERNS } from './about.content';
 import { AboutPage } from './about.page';
@@ -9,7 +10,7 @@ describe('AboutPage', () => {
   let element: HTMLElement;
 
   beforeEach(async () => {
-    fixture = TestBed.createComponent(AboutPage);
+    fixture = TestBed.configureTestingModule({ providers: [provideRouter([])] }).createComponent(AboutPage);
     fixture.detectChanges();
     element = fixture.nativeElement;
   });

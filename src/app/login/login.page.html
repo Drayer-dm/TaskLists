@@ -13,6 +13,15 @@
     />
 
     <section pageMain class="card">
+      <!-- Aviso al volver de "Eliminar mi cuenta" -->
+      @if (accountDeleted()) {
+      <p class="notice" role="status">Tu cuenta se eliminó.</p>
+      } @else if (accountGone()) {
+      <p class="notice" role="status">
+        Esta cuenta se eliminó desde otro dispositivo, así que se cerró la sesión. Puedes crear una cuenta nueva.
+      </p>
+      }
+
       <!-- Elegir entre entrar con una cuenta o crear una nueva -->
       <ion-segment [value]="mode()" (ionChange)="setMode($event.detail.value)">
         <ion-segment-button value="login">
@@ -26,15 +35,17 @@
       <form (ngSubmit)="submit()">
         <ion-item class="field">
           <ion-input
-            name="username"
+            name="email"
+            type="email"
+            inputmode="email"
             labelPlacement="stacked"
-            [(ngModel)]="username"
-            autocomplete="username"
+            [(ngModel)]="email"
+            [autocomplete]="mode() === 'login' ? 'username' : 'email'"
             autocapitalize="off"
-            [maxlength]="20"
-            placeholder="ej: drayer"
+            [maxlength]="254"
+            placeholder="ej: ana@example.com"
           >
-            <app-section-label slot="label">Usuario</app-section-label>
+            <app-section-label slot="label">Correo</app-section-label>
           </ion-input>
         </ion-item>
 
@@ -64,6 +75,16 @@
             <app-section-label slot="label">Repetir contraseña</app-section-label>
           </ion-input>
         </ion-item>
+        } @if (mode() === 'register') {
+        <!-- Casilla obligatoria. El enlace va aparte (un botón) para no meter un control dentro de otro -->
+        <div class="consent">
+          <ion-checkbox name="consent" labelPlacement="end" justify="start" [(ngModel)]="accepted">
+            He leído y acepto la política de privacidad y las condiciones de uso
+          </ion-checkbox>
+          <button type="button" class="link" (click)="policyOpen.set(true)">
+            Leer la política de privacidad y las condiciones de uso
+          </button>
+        </div>
         }
 
         <!-- role="alert": el lector de pantalla lee el error apenas aparece -->
@@ -80,9 +101,26 @@
       </form>
 
       <p class="note">
-        Cada cuenta tiene su propia lista de tareas. La contraseña no se guarda: sólo su hash (PBKDF2 con sal), y nunca
-        se envía al servidor.
+        Cada cuenta tiene su propia lista de tareas. La contraseña la gestiona Firebase Authentication: la app no la
+        guarda y viaja cifrada (HTTPS). El primer inicio de sesión necesita internet.
       </p>
     </section>
   </app-page-template>
+
+  <!-- La política en una ventana emergente: el formulario de atrás conserva lo escrito -->
+  <ion-modal [isOpen]="policyOpen()" (didDismiss)="policyOpen.set(false)">
+    <ng-template>
+      <ion-header class="ion-no-border">
+        <ion-toolbar>
+          <ion-title>Privacidad y condiciones</ion-title>
+          <ion-buttons slot="end">
+            <ion-button aria-label="Cerrar la política" (click)="policyOpen.set(false)">Cerrar</ion-button>
+          </ion-buttons>
+        </ion-toolbar>
+      </ion-header>
+      <ion-content class="ion-padding">
+        <app-policy-document [document]="policy" />
+      </ion-content>
+    </ng-template>
+  </ion-modal>
 </ion-content>

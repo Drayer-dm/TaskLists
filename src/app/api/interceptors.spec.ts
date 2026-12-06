@@ -1,6 +1,7 @@
 import { firstValueFrom } from 'rxjs';
 
 import { setupHttp, TEST_API } from '../../testing/http-testing';
+import { TEST_TOKEN } from '../../testing/test-helpers';
 
 import { toApiError } from './api-error';
 
@@ -12,17 +13,17 @@ describe('interceptores HTTP', () => {
   });
 
   describe('authInterceptor (seguridad)', () => {
-    it('agrega la llave y el usuario a las peticiones hacia nuestra API', async () => {
+    it('agrega el ID token de Firebase a las peticiones hacia nuestra API (y ya no el usuario)', async () => {
       const { http, backend } = setupHttp();
       const response = firstValueFrom(http.get(`${TEST_API}/tasks`));
-      const request = backend.expectOne(`${TEST_API}/tasks`);
-      expect(request.request.headers.get('Authorization')).toBe('Bearer llave-de-prueba');
-      expect(request.request.headers.get('X-TaskList-User')).toBe('ana');
+      const request = await vi.waitFor(() => backend.expectOne(`${TEST_API}/tasks`));
+      expect(request.request.headers.get('Authorization')).toBe(`Bearer ${TEST_TOKEN}`);
+      expect(request.request.headers.has('X-TaskList-User')).toBe(false);
       request.flush({});
       await response;
     });
 
-    it('NUNCA envía las credenciales a APIs de terceros', async () => {
+    it('NUNCA envía el token a APIs de terceros', async () => {
       const { http, backend } = setupHttp();
       const response = firstValueFrom(http.get('https://dummyjson.com/todos'));
       const request = backend.expectOne('https://dummyjson.com/todos');
@@ -32,10 +33,10 @@ describe('interceptores HTTP', () => {
       await response;
     });
 
-    it('sin sesión no agrega credenciales', async () => {
+    it('sin sesión (sin token) no agrega credenciales', async () => {
       const { http, backend } = setupHttp({}, null);
       const response = firstValueFrom(http.get(`${TEST_API}/tasks`));
-      const request = backend.expectOne(`${TEST_API}/tasks`);
+      const request = await vi.waitFor(() => backend.expectOne(`${TEST_API}/tasks`));
       expect(request.request.headers.has('Authorization')).toBe(false);
       request.flush({});
       await response;
@@ -46,7 +47,10 @@ describe('interceptores HTTP', () => {
     it('reintenta un GET ante una falla temporal (503) y termina bien', async () => {
       const { http, backend } = setupHttp();
       const response = firstValueFrom(http.get<{ ok: boolean }>(`${TEST_API}/tasks`));
-      backend.expectOne(`${TEST_API}/tasks`).flush('caído', { status: 503, statusText: 'Service Unavailable' });
+      (await vi.waitFor(() => backend.expectOne(`${TEST_API}/tasks`))).flush('caído', {
+        status: 503,
+        statusText: 'Service Unavailable',
+      });
       const retry = await vi.waitFor(() => backend.expectOne(`${TEST_API}/tasks`));
       retry.flush({ ok: true });
       expect(await response).toEqual({ ok: true });
@@ -66,7 +70,10 @@ describe('interceptores HTTP', () => {
     it('NO reintenta errores que fallarían igual (401)', async () => {
       const { http, backend } = setupHttp();
       const response = firstValueFrom(http.get(`${TEST_API}/tasks`)).catch((error: unknown) => error);
-      backend.expectOne(`${TEST_API}/tasks`).flush({}, { status: 401, statusText: 'Unauthorized' });
+      (await vi.waitFor(() => backend.expectOne(`${TEST_API}/tasks`))).flush(
+        {},
+        { status: 401, statusText: 'Unauthorized' },
+      );
       expect(toApiError(await response).kind).toBe('unauthorized');
       await new Promise((resolve) => setTimeout(resolve, 10));
       backend.verify(); // no hubo un segundo intento
@@ -75,7 +82,10 @@ describe('interceptores HTTP', () => {
     it('NO reintenta métodos que no son idempotentes (POST)', async () => {
       const { http, backend } = setupHttp();
       const response = firstValueFrom(http.post(`${TEST_API}/tasks`, {})).catch((error: unknown) => error);
-      backend.expectOne(`${TEST_API}/tasks`).flush({}, { status: 503, statusText: 'Service Unavailable' });
+      (await vi.waitFor(() => backend.expectOne(`${TEST_API}/tasks`))).flush(
+        {},
+        { status: 503, statusText: 'Service Unavailable' },
+      );
       expect(toApiError(await response).kind).toBe('server');
       await new Promise((resolve) => setTimeout(resolve, 10));
       backend.verify();
@@ -84,7 +94,7 @@ describe('interceptores HTTP', () => {
     it('corta la petición si el servidor no responde a tiempo (timeout)', async () => {
       const { http, backend } = setupHttp({ timeoutMs: 20, retries: 0 });
       const response = firstValueFrom(http.get(`${TEST_API}/tasks`)).catch((error: unknown) => error);
-      backend.expectOne(`${TEST_API}/tasks`); // nunca responde
+      await vi.waitFor(() => backend.expectOne(`${TEST_API}/tasks`)); // nunca responde
       const error = toApiError(await response);
       expect(error.kind).toBe('timeout');
       expect(error.message).toBe('El servidor tardó demasiado en responder.');

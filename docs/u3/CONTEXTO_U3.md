@@ -75,6 +75,10 @@ Las capturas de las ventanas de Android Studio (Profiler, Logcat, Device Manager
 | WebView antiguo (H3, D7) | **Las dos cosas:** `android.minWebViewVersion: 119` + `server.errorPath` con página de aviso, **y** actualizar el WebView desde Play Store (el usuario inicia sesión en el emulador) | El aviso evita la pantalla en blanco en un teléfono real; la actualización hace que la app funcione en los emuladores |
 | HTTP bloqueado en Android (D8) | **API por HTTPS** en el puerto 3443 con certificado local (`npm run certs`), elegido por el usuario frente a permitir HTTP hacia `localhost` en debug | Ninguna excepción para enviar HTTP sin cifrar. Release no confía en el certificado local; debug solo para `localhost` (`domain-config`) |
 | Red de la API y Appium | **Solo `127.0.0.1`** (`API_HOST` para cambiarlo) y Appium con `address: '127.0.0.1'` | Revisión de seguridad: la red del PC es Pública y el cortafuegos dejaba entrar a Node |
+| Fase 2: login (aprobado el 2026-12-05) | **Firebase Auth con correo y contraseña**, SDK web (`firebase`, `initializeAuth` + `indexedDBLocalPersistence`), sin plugin nativo. Configuración en `.env` (fuera de git) y `.env.example` sin valores. Se eliminan las cuentas locales PBKDF2 | Funciona igual en Android y web, y mantiene la sesión sin internet. Google Sign-In no funciona dentro de un WebView |
+| Fase 2: API | **`firebase-admin` verifica el ID token** (firma, proyecto y caducidad). El usuario pasa a ser el `uid` y desaparece el registro por "primer contacto" | Librería oficial antes que una verificación de JWT propia. Quita el riesgo de que el primero que llegue se apropie de un usuario |
+| Fase 2: cifrado | **AES-GCM de 256 bits** (Web Crypto), con llave aleatoria por usuario guardada en el **Android Keystore** (plugin de almacenamiento seguro) y un IV nuevo en cada guardado. En la web, llave no extraíble en IndexedDB (más débil, se documenta). `allowBackup="false"`. Se borran las cuentas y tareas antiguas sin cifrar | La llave queda fuera de los archivos de la app y una copia de esos archivos no sirve sin ella |
+| Fase 2: pruebas | Unitarias con mocks; API y Playwright con el **emulador de Firebase Auth**; Appium con el **proyecto real y cuentas de prueba** (credenciales en `.env`). La prueba de registro borra su cuenta | En Android el emulador de Firebase solo habla HTTP sin cifrar, y habría que abrir la excepción que se rechazó en D8 |
 
 ---
 
@@ -148,15 +152,210 @@ SDK necesario: platforms **android-36** (`compileSdkVersion` del proyecto) y 37,
 - **Aviso de IA en Word:** el generador está en el scratchpad de la sesión. Falta `npm install docx` en una carpeta temporal (no hay pandoc, LibreOffice ni python-docx en este PC).
 
 - **P3 corregido:** espera de preparación de hasta 240 s al WebView en el hook `before` de `wdio.conf.ts`, con volcado de Logcat si se agota. También se arregló `run-all.mjs`, que nunca había llegado a arrancar en Windows (`ERR_PACKAGE_PATH_NOT_EXPORTED` con `@wdio/cli/package.json`). **`npm run test:android` con arranque en frío: OK en los 3 emuladores en 22 min 23 s.** Primer WebView: 41,4 s (API 37), 71,3 s (API 34) y 43,3 s (API 30). La sección 4 del informe la rellena el `redactor` con estos datos.
-- **Sin commit:** todo lo posterior a `487a3cc` (P3, `run-all.mjs`, documentación, capturas del API 34 y aviso de IA en el borrador).
+- **Commit `5e7be42`** ("Cierra la fase 1 en los 3 emuladores y estabiliza Appium tras un arranque en frío"): P3, `run-all.mjs`, documentación, capturas del API 34 y aviso de IA en el borrador. Sin push.
 
-**Siguiente paso:**
-1. Si la API no está levantada, `npm run api` (comprueba que dice HTTP y HTTPS).
-2. Commit de lo pendiente cuando el usuario lo pida (toca solo pruebas y documentación; no hace falta `revisor-seguridad`).
-3. Fase 2 (Firebase + AES-GCM): el usuario crea el proyecto en Firebase. Antes, explicarle el plan y esperar su visto bueno.
-4. Fase 3 (scripts de emuladores y escenarios) y fase 5 (rendimiento y auditoría, necesita Docker Desktop).
-4. Pasar D8 y las novedades al informe. Commit cuando el usuario lo pida (revisor-seguridad ya revisó).
-5. Pendiente menor: confirmar la causa de las capturas nativas en blanco o negro (D2) con `-gpu swiftshader_indirect`.
+### Fase 2 (Firebase + AES-GCM): estado al 2026-12-05, SIN commit
+
+Plan aprobado por el usuario (decisiones en la sección 4). Todo lo de abajo está en el árbol de trabajo de `feature/u3-emuladores`, sin commit.
+
+**Proyecto Firebase real** (lo creó el usuario):
+- Nombre `tasklist-u3`, sin Analytics. App web registrada.
+- "Correo electrónico/contraseña" activo y protección contra enumeración activa.
+- **Política de contraseñas con mínimo 8, activada.**
+- API key restringida por el usuario. Firebase ya la limitaba a sus APIs; sigue funcionando para el login.
+- `.env` (fuera de git) tiene `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID` y `FIREBASE_USE_EMULATOR=false`, más la cuenta de prueba `E2E_EMAIL`/`E2E_PASSWORD`, creada por el usuario en la consola.
+- **Nunca imprimir esos valores.** Para comprobarlos: `scratchpad/verificar-env.mjs` (formato y una consulta inofensiva con un correo inexistente → `INVALID_LOGIN_CREDENTIALS`) y `scratchpad/buscar-secretos.mjs repo|<carpeta>`. El scratchpad puede perderse: son dos scripts cortos.
+
+**Qué está hecho:**
+- **Configuración:**
+  - `scripts/generar-config-firebase.mjs` genera `src/environments/firebase.generated.ts` (ignorado) desde `.env`.
+  - Hooks `pre*` en `package.json`. `prebuild` usa `--produccion`, que falla sin la configuración real, con el emulador o con un proyecto `demo-*`.
+  - `--demo` fuerza `demo-tasklist` + emulador e ignora `.env`.
+  - Configuración incompleta o proyecto real con emulador → error.
+  - `.env.example` versionado y sin valores.
+- **App:**
+  - `AuthService` con Firebase (`initializeAuth` + `indexedDBLocalPersistence`), login por correo y errores genéricos en español. `user()` devuelve `{uid, email}` e `idToken()` el token.
+  - El interceptor envía `Authorization: Bearer <ID token>` solo a nuestra API.
+  - `legacy-cleanup.ts` borra las claves antiguas sin cifrar.
+- **Cifrado:**
+  - `encrypted-storage.service.ts` + `data-key-store.ts`: AES-GCM 256, IV de 12 bytes nuevo en cada guardado, AAD = clave de almacenamiento, envoltorio `{"v":1,"iv","ct"}`.
+  - DEK por usuario en `@aparajita/capacitor-secure-storage` (cifrada con una llave del Keystore dentro de SharedPreferences) o en IndexedDB no extraíble en la web.
+  - Estados de lectura: `empty`, `ok`, `corrupt` y `unavailable` (fallo del Keystore). Con `unavailable` se bloquean los guardados y la sincronización, se reintenta cada 5 s y Home muestra un aviso.
+  - El texto plano nunca se acepta. Cola de escritura por clave.
+  - `invalidData` de la DEK cuenta como "sin llave"; `osError` como `unavailable`.
+- **Android:** `allowBackup="false"` + `dataExtractionRules` (excluye todo). 9 plugins.
+- **API** (`api/server.mjs`):
+  - `firebase-admin` verifica el ID token (sin `checkRevoked`). Identidad = uid validado, datos en un `Map` y `db.<projectId>.json` (esquema v2).
+  - `clasificarErrorVerificador`: token → 401, red/otro → 503, y en el log solo el código.
+  - Emulador solo con `demo-*`. `--demo` para e2e.
+- **Pruebas:**
+  - 222 unitarias, 38 de API y 32 de Playwright (emulador `demo-tasklist` vía `firebase.json`; app e2e en el 4300 con la configuración `e2e` de `angular.json`; API `--demo` en el 3100/3543 con `api/data/e2e-db.json`).
+  - Lint en verde.
+  - Appium: `loginWithTestAccount()` vacía antes la lista en el servidor; `auth.e2e` registra `e2e+<ts>@example.com` y la borra en `after()`.
+  - Contraseñas fuera de los logs: `setValue(..., {mask:true})`, `logLevel: 'warn'` y `e2e-android/appium-log-filters.json`.
+- **Revisión de seguridad hecha** ("commit con cambios menores"). Sus hallazgos 1-7, 9 y 11 están corregidos y verificados.
+- **Dependencias nuevas:** `firebase`, `firebase-admin`, `@aparajita/capacitor-secure-storage` y `firebase-tools` (dev).
+
+**En curso al guardar esto:**
+- Batería de Appium en los 3 emuladores (`npm run test:android`) con Firebase real, la API real reiniciada (`npm run api`) y el APK recompilado con `npm run build`. Salida en `scratchpad/appium-fase2.log`.
+- Al terminar:
+  1. Anotar el resultado.
+  2. Comprobar que `E2E_PASSWORD` no aparece en `e2e-android/logs/` (`node scratchpad/buscar-secretos.mjs e2e-android/logs`).
+  3. Si algo falla, diagnosticar. La prueba más frágil es `sin-conexion`, por el refresco del token sin red.
+- Los logs viejos de Appium (con una contraseña inventada en claro) se apartaron a `scratchpad/logs-appium-antiguos/`.
+
+**Aprobado por el usuario, pendiente de hacer (políticas de la app):**
+1. La pantalla "Permisos y privacidad" (`src/app/permissions/`) pasa a "Privacidad, permisos y condiciones":
+   - **Política de privacidad**, solo con datos reales:
+     - correo y contraseña → Firebase (Google), la app no guarda la contraseña;
+     - tareas → cifradas en el teléfono + nuestra API;
+     - ubicación precisa → en la tarea, en el teléfono y en la API;
+     - zona aproximada (2 decimales, ~1 km) → Open-Meteo, para el clima;
+     - fotos → solo en el teléfono, nunca se envían;
+     - DummyJSON → solo descarga.
+     - Además: conservación, cómo borrar, derechos (ley chilena de datos personales: 19.628 / 21.719; citar con prudencia), versión y fecha.
+   - **Permisos** (INTERNET, ACCESS_FINE/COARSE_LOCATION, CAMERA, ACCESS_NETWORK_STATE): qué hace cada uno, cuándo se pide, qué pasa si se rechaza y cómo revocarlo.
+   - **Condiciones de uso:** app académica, uso aceptable, cuenta personal.
+   - El texto dice que es una plantilla académica, no asesoría legal.
+2. **Consentimiento:** casilla obligatoria al registrarse, con enlace a la política.
+3. **"Eliminar mi cuenta":**
+   - pide la contraseña de nuevo (`reauthenticateWithCredential`);
+   - borra las tareas del servidor con un endpoint nuevo `DELETE /api/tasks`;
+   - borra los datos locales y la DEK;
+   - borra la cuenta de Firebase (`deleteUser`).
+   - Google Play lo exige a las apps que crean cuentas.
+4. `docs/PRIVACIDAD.md` con el mismo texto, como URL pública. Sin datos personales: el contacto queda como marcador y los nombres solo en el Word.
+5. **Pruebas:** unitarias, de API, Playwright (registro con la casilla y eliminar cuenta en el emulador) y Appium si procede. Después, `revisor-seguridad` otra vez (toca autenticación y un endpoint).
+- **Reparto:** `programador` (app, API y pruebas) y `redactor` (textos), sin editar los mismos archivos a la vez. No ejecutar pruebas pesadas mientras un emulador trabaja.
+
+**Después:**
+1. **Commit** de la fase 2, cuando el usuario lo pida. El mensaje debe decir que se añadieron Firebase, el cifrado y las políticas.
+2. **Bitácora:** casos de la fase 2. Por ejemplo, los hallazgos del revisor como casos de depuración: 401 frente a 503 por DNS; Keystore pasajero que borraba datos.
+3. **Informe, sección 5:**
+   - Firebase Auth;
+   - AES-GCM: precisar que la DEK va cifrada con una llave del Keystore dentro de SharedPreferences, y que el refresh token de Firebase queda en la IndexedDB del WebView sin cifrar;
+   - políticas;
+   - `npm audit`.
+4. Fase 3 (scripts de emuladores y escenarios) y fase 5 (Profiler, Lighthouse, `npm audit`, MobSF y ZAP; necesita Docker Desktop):
+   - `npm audit`: 4 avisos altos de `@grpc/grpc-js` dentro de `firebase` → Firestore, que no se usa. No usar `--force`, que bajaría a firebase 9; valorar `overrides`.
+   - Falta CSP en `src/index.html`.
+5. **Riesgo residual:** un `osError` permanente del Keystore deja el aviso para siempre. Posible botón "Restablecer datos locales".
+6. **Pendiente menor:** causa de las capturas nativas en negro (D2), probar `-gpu swiftshader_indirect`.
+
+**Sesión del 2026-12-05 por la tarde (desde las 19:00): el usuario no está en casa y pidió terminar hoy de forma autónoma. Se cortó para reiniciar Windows (instalación de Docker).**
+- **Appium de la fase 2:** la batería se cortó con la sesión anterior.
+  - API 37: `auth.e2e` falló con "No such context found" al cambiar al WebView, una carrera tras el arranque en frío.
+  - `gps.e2e`: `signInWithPassword` respondió "API key not valid…" mientras el usuario cambiaba la restricción de la clave. Pasajero: después la clave funciona.
+  - La cuenta temporal `e2e+1796506561357@example.com` probablemente no llegó a crearse (falló antes del registro). Si existe, se borra a mano en la consola de Firebase.
+- **Docker:** a las 19:02 hubo una desinstalación explícita y no había WSL. El usuario reinicia Windows para instalarlo. Si no queda listo: auditoría del APK con `apkanalyzer` y pentest propio de la API, dejando scripts de MobSF y ZAP para más tarde. El Profiler de Android Studio no se puede manejar sin el usuario: mediciones con adb y CDP.
+- **Hecho:** `docs/PRIVACIDAD.md` (redactor, revisado por el jefe), versión 1.0, 5 de diciembre de 2026.
+- **Al cortar estaban EN CURSO (pueden haber quedado a medias: revisar `git diff` y ejecutar las pruebas):**
+  1. `programador` de **políticas**:
+     - ruta pública `privacidad` con el contenido de `docs/PRIVACIDAD.md` y una prueba de sincronía con el Markdown;
+     - la página `permisos` pasa a llamarse "Privacidad, permisos y condiciones", con "Tu cuenta" → "Eliminar mi cuenta";
+     - casilla de consentimiento obligatoria al registrarse (modal con la política) y `politica-aceptada:<uid>`;
+     - `AuthService.deleteAccount(password)`: reautentica y luego borra, en este orden, `DELETE /api/tasks`, los datos locales y la DEK (`DataKeyStore.delete`) y `deleteUser`. Si falla el servidor, aborta;
+     - `DELETE /api/tasks` en la API;
+     - pruebas unitarias, de API y Playwright;
+     - en Appium: casilla en el registro y eliminar la cuenta desde la interfaz;
+     - arreglos de Appium: reintento de `switchContext` ante "No such context found" y mensaje de error REST con el estado HTTP y el texto recortado.
+     - Archivos: `src/app/**`, `api/server*.mjs`, `e2e/**` y `e2e-android/**`.
+  2. **(TERMINADO y verificado por el jefe: 19/19 en `npm run test:scripts`, y `crear-avds --comprobar` dice OK en los 3 AVD. Falta probar los escenarios contra un emulador encendido.)** `programador` de **fase 3**: `scripts/emuladores/` (`lib.mjs`, `crear-avds.mjs` con `--comprobar`, `arrancar.mjs`, `escenario.mjs` con gps, gps-ruta, sin-red/con-red, red-lenta/red-normal, rotar/vertical/horizontal, bateria-baja/bateria-cargando/bateria-normal y restaurar) más pruebas `node:test`, el script `test:scripts` y un README. Solo toca `scripts/emuladores/**` y los `scripts` de `package.json`.
+- **Pendiente de lanzar:** un `programador` para `scripts/auditoria/`:
+  - pentest de la API (tokens falsos o sin firma, CORS, métodos, tamaños, JSON malformado, `__proto__`, límite de peticiones, cabeceras, TLS < 1.2), con informe en `docs/u3/auditoria/`;
+  - `auditar-apk.mjs` (apkanalyzer: permisos, debuggable, backup, `dataExtractionRules`, cleartext, NSC, exportados);
+  - `medir-rendimiento.mjs` (`am start -W` ×5, meminfo, gfxinfo y CDP `Performance.getMetrics`);
+  - `mobsf.ps1` y `zap.ps1` para Docker.
+- **Después:**
+  1. Lighthouse (sirviendo `www/`);
+  2. `npm audit`;
+  3. revisión de seguridad final;
+  4. batería de Appium en los 3 emuladores;
+  5. informe (secciones 2.5, 3.4, 5 y 6) recortado a 6 páginas;
+  6. Word `EVU3_DURAN_DRAYER.docx`: portada con el nombre de la profesora (dato solo en el Word local y en portada.json, fuera del repo) y la asignatura Desarrollo de aplicaciones móviles, solo en el Word local, nunca en el repo;
+  7. `.rar` con `git ls-files -co --exclude-standard`.
+- Commits: el usuario no los ha pedido en esta sesión.
+- **Tras el reinicio (19:21): Docker Desktop 29.10.1 con WSL 2 FUNCIONA.** Para usarlo: `C:\Program Files\Docker\Docker\resources\bin\docker.exe`, que no está en el PATH de las terminales viejas. Con Docker encendido quedan unos 5 GB de RAM libres: pararlo antes de la batería con emuladores (`docker desktop stop`).
+  - **Políticas TERMINADAS** (revisado por el jefe): **275 unitarias, 43 de API y 39 de Playwright**, lint en verde.
+    - **App:** `privacy.content.ts` + `privacy.page` (`/privacidad`, pública), el organismo `policy-document` (página + modal del registro), `policy-consent.service` (`politica-aceptada:<uid>`) y `user-data-keys.ts`.
+    - **Borrado:** `AuthService.deleteAccount`, en el orden acordado: reautenticar → `DELETE /api/tasks` (si falla, aborta) → `removeUserData` + DEK → `deleteUser`. Durante el borrado, la señal `deletingAccount` frena la sincronización.
+    - **API:** `DELETE` solo para el uid del token, idempotente y con el límite de peticiones.
+    - **Appium:** `deleteAccountFromUi`, la casilla en el registro, el reintento de `switchToWebview` y los mensajes REST enmascarados. Los selectores están sin probar en un emulador.
+  - **Prueba intermitente:** `auth.service.spec` falla en algunas ejecuciones porque `vi.mock('firebase/...')` no se aplica según el orden de carga del builder de Angular (el jefe lo confirmó: 1 fallo en 2 ejecuciones). **RESUELTO:** `FIREBASE_AUTH_API` (`InjectionToken` con el SDK) y el spec con un doble, sin ningún `vi.mock` en `src/`. 5/5 verdes del programador más 2/2 del jefe, con el lint en verde.
+  - **Auditoría TERMINADA** (`scripts/auditoria/`, con resúmenes en `docs/u3/auditoria/`; npm `audit:apk|lighthouse|mobsf|zap|pentest` y `perf:medir`):
+    - **APK:** sin claves privadas, sin la contraseña y sin tráfico en claro; `allowBackup=false` y `dataExtractionRules`. Exportados solo `MainActivity` y `ProfileInstallReceiver` (protegido con `DUMP`).
+    - **Lighthouse móvil:** rendimiento 91 (64 en la primera ejecución en frío; tomar la mediana), accesibilidad 94 (`viewport` con `user-scalable=no`), buenas prácticas 100 y SEO 82 (sin meta descripción y `robots.txt` no válido). Unos 118 KiB de JavaScript sin usar.
+    - **MobSF:** 50/100 (3 altos, 10 medios); los altos son del build de depuración. Hay JUnit empaquetado en el APK, conviene excluirlo.
+    - **ZAP:** 6 escaneos y 1.604 peticiones, 0 altas y 0 medias. La API corre en `node:24-alpine` dentro de una red Docker interna, con `auth-falso.mjs` solo dentro del contenedor.
+    - **Pentest:** 84/88. Fallos bajos: falta `Cross-Origin-Resource-Policy`; los textos aceptan caracteres de control; el 405 va sin `Allow`; no hay HSTS (aplazable, hace falta un dominio público).
+    - Imágenes Docker descargadas: MobSF 2,56 GB, ZAP 3,49 GB y `node:24-alpine`.
+    - Siguiente:
+      1. corregir los 3 fallos bajos de la API, el `viewport`, la meta descripción y `robots.txt` (Lighthouse antes/después);
+      2. medir el rendimiento con `perf:medir` en los 3 emuladores con el APK final.
+  - **Revisión de seguridad final: "commit con cambios menores".** Sin secretos, inyección, XSS ni IDOR; las correcciones anteriores siguen en su sitio.
+    - (1) El nombre de la profesora estaba en este archivo → **corregido por el jefe** (0 coincidencias en archivos versionables; antes de cada commit, buscar con `git grep -i` los apellidos de la profesora).
+    - (2) Datos recreados tras eliminar la cuenta (otro dispositivo con un token válido; sincronización en curso) y (3) carrera TOCTOU en `PUT` → **programador de la API, en curso**: lápidas `deletedUids` con 410 durante 2 h, `PUT` sin `await` entre comprobar y escribir, más CORP, `Allow` en el 405 y caracteres de control.
+    - Al **programador de la app, en curso**:
+      - (2) parte cliente: volver a comprobar `deletingAccount`, `whenIdle` y el 410;
+      - (4) escritura tardía que recrea la DEK: uid cerrado;
+      - (8) mensaje si falla `deleteUser`;
+      - (5) quitar `@capacitor/haptics`, que solo añadía el permiso VIBRATE;
+      - (6) la política, versión 1.1: clima y `externalId` sincronizados, y "este teléfono";
+      - (7) posible JPEG original sin cifrar en la caché, a verificar con `adb shell run-as io.ionic.starter ls -lR cache files`;
+      - `overrides` de `@grpc/grpc-js`;
+      - Lighthouse: `viewport` sin `user-scalable=no`, meta descripción y `robots.txt`.
+    - Aceptado y documentado: (9) el consentimiento se guarda, pero no se vuelve a pedir si cambia la versión (alcance académico); (11) los apellidos del equipo están en `appName` desde la U2.
+    - Pendiente de verificar en el emulador: el filtro de logs de Appium con escrituras reales (`/value`).
+  - **Correcciones finales HECHAS** (verificadas por el jefe):
+    - **API, 51 pruebas:** lápidas con 410, `PUT` sin TOCTOU, CORP, `Allow` y caracteres de control → 422.
+    - **App:**
+      - **289 unitarias y 39 de Playwright;**
+      - ganchos `addDeleteAccountHooks`, `whenIdle`, el 410 → `accountGone` y el uid cerrado en `removeUserData`;
+      - mensaje propio si falla `deleteUser`;
+      - `@capacitor/haptics` quitado (sin VIBRATE) y `@capacitor/filesystem` borra la foto temporal;
+      - `overrides` de grpc → `npm audit --omit=dev` = 0;
+      - política 1.1;
+      - `index.html` con `viewport`, `description` y `lang="es"`, y `robots.txt`.
+    - **Lighthouse después:** 96/100/100/100 (antes 91/94/100/82). La comparación está en `docs/u3/auditoria/lighthouse.md`.
+    - **Informe:**
+      - el redactor lo reescribió a unas 1.850 palabras y salen 9 páginas en el PDF;
+      - el jefe quitó el salto de página del anexo en `generar-informe.mjs` y unió las dos capturas en `informe/figura1-webview.png` (11 cm);
+      - rellenados los `[DATO]` de las pruebas, Lighthouse, el pentest y `npm audit`. Faltan los de la batería, el rendimiento y los escenarios, y el último recorte.
+    - **Bitácora:** el redactor está añadiendo D9-D12 y P4-P5.
+    - APK final compilado a las 20:08. Docker y WSL apagados (8,3 GB libres). API real arrancada. **Batería final `npm run test:android` en curso** (log en el scratchpad, `appium-final.log`).
+    - Después: rendimiento (`perf:medir`), escenarios y la comprobación de la foto en cada emulador.
+  - **Batería final: dos intentos fallidos por la misma causa (P6).**
+    - Las pruebas que inician sesión daban "Firebase (signInWithPassword): HTTP 400 · API key not valid" en los 3 emuladores; las de humo pasaban.
+    - Causa: `.env` tenía 3 líneas pegadas desde la consola con comillas y coma final (`"…",`). El lector de Node (`loadEnvFile`/`parseEnv`) las limpia, así que la app, la API y las comprobaciones funcionaban. Pero `@wdio/cli` hace `import "dotenv/config"` antes de `wdio.conf.ts`, y dotenv conserva la cadena tal cual; `loadEnvFile` no pisa valores existentes.
+    - Arreglo: el jefe normalizó `.env` con el valor que da Node (mismos valores, sin mostrarlos) y `wdio.conf.ts` impone `parseEnv(readFileSync(.env))`.
+    - **Tercer intento en curso** (`scratchpad/appium-final-3.log`).
+    - Probables cuentas huérfanas en Firebase (el registro por la interfaz funcionó, pero su borrado por REST falló): `e2e+1796512243172`, `…2780010`, `…3345506`, `…3753004`, `…4171294` y `…4703326` (y quizá `…6561357`), todas `@example.com`. Las borra el usuario en la consola (Authentication → Usuarios, filtrar por "e2e+"), porque sin contraseña ni cuenta de servicio no se pueden borrar desde aquí.
+  - **CIERRE DEL 2026-12-05, unas 22:00 (se acabó el plan del usuario):**
+    - **Appium:** pasan los 3 emuladores, 8 aprobadas y 1 omitida en cada uno. API 37 en 6 min 33 s y API 30 en 6 min 38 s (tercera batería, tras P6); la tableta en 7 min 35 s (tras P7). En los logs no hay secretos (22 escrituras `**SECURE**`). P6 y P7 están en la bitácora, que ya tiene 19 casos.
+    - **Fase 3 verificada en el emulador real:** `emu:arrancar` y los 8 escenarios funcionan.
+    - **Rendimiento** (`docs/u3/auditoria/rendimiento-api{37,34,30}.md`). `medir-rendimiento.mjs` corregido (calentamiento, tiempo agotado y `pidof` tolerante).
+    - **Informe** rellenado (sin `[DATO]` en el cuerpo). `EVU3_DURAN_DRAYER.docx` y `.pdf` en `D:\ionic\prueba\EVA_02_Duran_Drayer\` = **7 páginas (portada + 6)**.
+    - **2026-12-06, entregables generados** (fuera del repo, en `D:\ionic\prueba\EVA_02_Duran_Drayer\`):
+      - `EVU3_DURAN_DRAYER.docx` y `.pdf`: 7 páginas (portada + 6), con el alumno ya puesto en `informe\portada.json`. El logo sigue de marcador: el usuario puede poner la ruta de la imagen en `"logo"` y regenerar.
+      - `EVU3_DURAN_DRAYER_codigo.rar`: 257 archivos y 1,42 MB, a partir de `git ls-files -co --exclude-standard` (`Rar.exe a -m5 -scfl`). Sin `.env`, `certs/`, `node_modules` ni logs, y sin secretos de `.env` (comprobado).
+    - **PENDIENTE (lo hace el usuario o lo pide):**
+      1. Abrir el `.docx` en Word y comprobar que siguen siendo 6 páginas más la portada (el recuento es el de LibreOffice). Logo opcional.
+      2. Borrar en la consola de Firebase las cuentas huérfanas `e2e+…@example.com`.
+      3. Opcional: comprobar D12 (la foto temporal) en un emulador, tomando una foto. Ya lo cubren las pruebas unitarias.
+      4. **Commit** de todo, cuando el usuario lo pida. Antes, buscar con `git grep -i` los apellidos de la profesora.
+  - **(Histórico) En curso, tres programadores en paralelo y sin archivos en común:**
+    1. **Políticas:** reanudado para terminar lo que quedó cortado.
+    2. **Auditoría** (`scripts/auditoria/` + `docs/u3/auditoria/` + `auditoria-salida/`, ignorado por git):
+       - `auditar-apk`, `lighthouse`, `mobsf` (Docker, 127.0.0.1:8000), `zap` (API en un contenedor `node:24-alpine` dentro de una red Docker interna + `zap-baseline`/`zap-full-scan`), `pentest-api` (puertos 3200/3643) y `medir-rendimiento` (lo ejecuta el jefe con un emulador encendido);
+       - los fallos reales de la API no los corrige ese programador: los describe.
+    3. **Generador del Word**, fuera del repo, en `D:\ionic\prueba\EVA_02_Duran_Drayer\informe\`:
+       - `generar-informe.mjs`: borrador Markdown → `EVU3_DURAN_DRAYER.docx` (carta, Arial 12, 1,15, justificado, numeración desde la página 2), más `portada.json` con el nombre de la profesora (dato solo en el Word local y en portada.json, fuera del repo) y marcadores para los alumnos y el logo;
+       - `convertir-pdf.mjs`: Gotenberg en 127.0.0.1:3300, para contar las páginas.
+
+**Siguiente paso (al retomar):**
+1. Comprobar el estado: `git status`, `adb devices` y que la API esté levantada (`npm run api` en modo real: debe decir "verificando tokens del proyecto …" sin aviso de emulador).
+2. Si la batería de Appium no llegó a terminar, repetirla: `npm run test:android`, con la API real arrancada y el APK de `npm run build`.
+3. Hacer las políticas de la app (lista de arriba, ya aprobada).
 
 ---
 

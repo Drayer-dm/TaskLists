@@ -21,6 +21,11 @@ export const routes: Routes = [
     loadComponent: () => import('./permissions/permissions.page').then((m) => m.PermissionsPage),
   },
   {
+    // Pública (sin guard): hay que poder leerla antes de crear la cuenta
+    path: 'privacidad',
+    loadComponent: () => import('./privacy/privacy.page').then((m) => m.PrivacyPage),
+  },
+  {
     path: 'about',
     loadComponent: () => import('./about/about.page').then((m) => m.AboutPage),
   },

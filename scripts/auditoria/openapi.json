@@ -1,0 +1,46 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "TaskList API", "version": "2.0.0", "description": "Descripción mínima de la API para que ZAP recorra todas las operaciones." },
+  "servers": [{ "url": "http://api:3000" }],
+  "components": {
+    "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer" } },
+    "schemas": {
+      "Tarea": {
+        "type": "object",
+        "required": ["id", "title", "description", "createdAt"],
+        "properties": {
+          "id": { "type": "number", "example": 1 },
+          "title": { "type": "string", "maxLength": 60, "example": "Comprar pan" },
+          "description": { "type": "string", "maxLength": 200, "example": "Integral" },
+          "createdAt": { "type": "string", "example": "2026-12-05T10:00:00.000Z" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/health": { "get": { "responses": { "200": { "description": "Estado" } } } },
+    "/api/tasks": {
+      "get": { "security": [{ "bearer": [] }], "responses": { "200": { "description": "Tareas del usuario" }, "401": { "description": "Sin credenciales" } } },
+      "put": {
+        "security": [{ "bearer": [] }],
+        "parameters": [{ "name": "If-Match", "in": "header", "required": true, "schema": { "type": "string", "example": "\"0\"" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tasks": { "type": "array", "items": { "$ref": "#/components/schemas/Tarea" } },
+                  "deleted": { "type": "array", "items": { "type": "number" } }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Versión nueva" }, "412": { "description": "Versión desfasada" } }
+      },
+      "delete": { "security": [{ "bearer": [] }], "responses": { "204": { "description": "Datos borrados" } } }
+    }
+  }
+}

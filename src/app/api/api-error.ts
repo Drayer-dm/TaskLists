@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TimeoutError } from 'rxjs';
 
 /** Tipos de falla al hablar con un servicio web. La interfaz muestra un mensaje distinto para cada uno. */
-export type ApiErrorKind = 'offline' | 'timeout' | 'unauthorized' | 'conflict' | 'invalid' | 'server';
+export type ApiErrorKind = 'offline' | 'timeout' | 'unauthorized' | 'conflict' | 'invalid' | 'gone' | 'server';
 
 export class ApiError extends Error {
   constructor(
@@ -27,10 +27,11 @@ export function toApiError(error: unknown): ApiError {
       return new ApiError('offline', 'Sin conexión con el servidor.');
     }
     if (error.status === 401 || error.status === 403) {
-      return new ApiError(
-        'unauthorized',
-        'El servidor rechazó la cuenta: la contraseña no coincide con la registrada.',
-      );
+      return new ApiError('unauthorized', 'Tu sesión no es válida o caducó. Vuelve a iniciar sesión.');
+    }
+    if (error.status === 410) {
+      // La cuenta se eliminó (desde otro dispositivo): no tiene sentido reintentar
+      return new ApiError('gone', 'Esta cuenta ya no existe: se eliminó desde otro dispositivo.');
     }
     if (error.status === 412) {
       return new ApiError('conflict', 'Los datos cambiaron en el servidor mientras se enviaban.');

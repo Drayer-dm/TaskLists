@@ -1,0 +1,6 @@
+[
+  {
+    "pattern": "(/value )\\{[^\\r\\n]*",
+    "replacer": "$1{**SECURE**}"
+  }
+]

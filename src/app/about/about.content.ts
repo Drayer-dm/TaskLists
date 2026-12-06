@@ -24,7 +24,7 @@ export const LEAD =
   'TaskList es una app de tareas hecha con Angular 22, el framework que organiza la app en ' +
   'componentes, rutas y servicios, e Ionic 9, que aporta componentes con aspecto de app móvil. ' +
   'Con Capacitor usa la cámara y el GPS del teléfono, guarda las tareas en el dispositivo, tiene ' +
-  'cuentas de usuario y se sincroniza con una API. Aquí se explica cómo está construida, ' +
+  'cuentas de usuario (correo y contraseña con Firebase Authentication) y se sincroniza con una API. Aquí se explica cómo está construida, ' +
   'con ejemplos del propio código.';
 
 export const ARCHITECTURE_INTRO =
@@ -43,7 +43,7 @@ export const ARCHITECTURE: readonly Concept[] = [
      └─ AppComponent        ion-app + ion-split-pane
          ├─ ion-menu        → SideMenuComponent + cerrar sesión
          └─ ion-router-outlet   la URL elige la página (guards: ¿hay sesión?)
-             ├─ /login     → LoginPage        (cuentas)
+             ├─ /login     → LoginPage        (Firebase Auth)
              ├─ /home      → HomePage         (tareas, foto, GPS, sync)
              ├─ /permisos  → PermissionsPage  (permisos y privacidad)
              └─ /about     → AboutPage        (esta página)
@@ -179,8 +179,8 @@ export class TimestampComponent {
   {
     name: 'HttpClient e interceptores',
     description:
-      'HttpClient hace las peticiones a las APIs. Los interceptores agregan, en un solo lugar, la llave ' +
-      'del usuario (sólo hacia nuestra API, nunca a terceros), un tiempo máximo de espera y reintentos ' +
+      'HttpClient hace las peticiones a las APIs. Los interceptores agregan, en un solo lugar, el ID token ' +
+      'de Firebase del usuario (sólo hacia nuestra API, nunca a terceros), un tiempo máximo de espera y reintentos ' +
       'con espera creciente ante fallas temporales.',
     location: 'src/main.ts · src/app/api/interceptors.ts',
     code: `provideHttpClient(withFetch(), withInterceptors([authInterceptor, resilienceInterceptor]))
@@ -346,7 +346,7 @@ export class TaskService {
     name: 'Chain of Responsibility (interceptores)',
     description:
       'Cada petición HTTP pasa por una cadena de interceptores; cada uno hace una sola cosa y le entrega ' +
-      'la petición al siguiente: primero las credenciales, después timeout y reintentos.',
+      'la petición al siguiente: primero el token de sesión, después timeout y reintentos.',
     location: 'src/app/api/interceptors.ts',
     code: `withInterceptors([authInterceptor, resilienceInterceptor])
 //  petición → authInterceptor → resilienceInterceptor → servidor`,

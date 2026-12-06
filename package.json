@@ -5,24 +5,41 @@
   "homepage": "https://ionicframework.com/",
   "scripts": {
     "ng": "ng",
+    "prestart": "node scripts/generar-config-firebase.mjs",
     "start": "ng serve",
     "api": "node api/server.mjs",
+    "config:firebase": "node scripts/generar-config-firebase.mjs",
     "certs": "node scripts/generar-certificados.mjs",
+    "prebuild": "node scripts/generar-config-firebase.mjs --produccion",
     "build": "ng build",
+    "prewatch": "node scripts/generar-config-firebase.mjs",
     "watch": "ng build --watch --configuration development",
     "lint": "npm run eslint && npm run typecheck:e2e && npm run typecheck:android && npm run prettier -- --check",
     "lint:fix": "npm run eslint -- --fix && npm run prettier -- --write",
+    "preeslint": "node scripts/generar-config-firebase.mjs",
     "eslint": "ng lint --max-warnings 0",
     "prettier": "prettier \"**/*.{ts,html}\"",
     "typecheck:e2e": "tsc -p tsconfig.e2e.json",
     "typecheck:android": "tsc -p tsconfig.android.json",
-    "test": "npm run test:unit && npm run test:api && npm run test:e2e",
+    "test": "npm run test:unit && npm run test:api && npm run test:scripts && npm run test:e2e",
+    "pretest:unit": "node scripts/generar-config-firebase.mjs",
     "test:unit": "ng test --no-watch",
+    "pretest:unit:watch": "node scripts/generar-config-firebase.mjs",
     "test:unit:watch": "ng test --watch",
     "test:e2e": "playwright test",
     "test:api": "node --test \"api/*.test.mjs\"",
+    "test:scripts": "node --test \"scripts/emuladores/*.test.mjs\"",
     "test:android": "node e2e-android/run-all.mjs",
-    "test:android:one": "wdio run e2e-android/wdio.conf.ts"
+    "test:android:one": "wdio run e2e-android/wdio.conf.ts",
+    "emu:crear": "node scripts/emuladores/crear-avds.mjs",
+    "emu:arrancar": "node scripts/emuladores/arrancar.mjs",
+    "emu:escenario": "node scripts/emuladores/escenario.mjs",
+    "audit:apk": "node scripts/auditoria/auditar-apk.mjs",
+    "audit:lighthouse": "node scripts/auditoria/lighthouse.mjs",
+    "audit:mobsf": "node scripts/auditoria/mobsf.mjs",
+    "audit:zap": "node scripts/auditoria/zap.mjs",
+    "audit:pentest": "node scripts/auditoria/pentest-api.mjs",
+    "perf:medir": "node scripts/auditoria/medir-rendimiento.mjs"
   },
   "private": true,
   "dependencies": {
@@ -32,18 +49,21 @@
     "@angular/forms": "22.2.5",
     "@angular/platform-browser": "22.2.5",
     "@angular/router": "22.2.5",
+    "@aparajita/capacitor-secure-storage": "^8.0.1",
     "@capacitor/android": "^8.6.2",
     "@capacitor/app": "8.1.2",
     "@capacitor/camera": "^8.2.6",
     "@capacitor/core": "8.6.2",
+    "@capacitor/filesystem": "^8.1.6",
     "@capacitor/geolocation": "^8.2.4",
-    "@capacitor/haptics": "8.0.2",
     "@capacitor/keyboard": "8.0.6",
     "@capacitor/network": "^8.0.1",
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/status-bar": "8.0.4",
     "@fontsource/jost": "^5.3.0",
     "@ionic/angular": "^9.0.0",
+    "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
     "ionicons": "^8.1.0",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
@@ -69,6 +89,7 @@
     "@wdio/types": "^10.1.0",
     "angular-eslint": "22.6.0",
     "eslint": "^10.10.0",
+    "firebase-tools": "^15.38.1",
     "jsdom": "^31.0.0",
     "prettier": "^3.9.10",
     "selfsigned": "^5.5.0",
@@ -79,5 +100,10 @@
     "webdriverio": "^10.1.0"
   },
   "prettier": "@ionic/prettier-config",
-  "description": "TaskList: lista de tareas con Ionic + Angular, cámara, GPS, login y sincronización con API"
+  "description": "TaskList: lista de tareas con Ionic + Angular, cámara, GPS, login y sincronización con API",
+  "overrides": {
+    "@firebase/firestore": {
+      "@grpc/grpc-js": "^1.14.7"
+    }
+  }
 }

@@ -113,6 +113,13 @@
   vertical-align: middle;
 }
 
+// Aviso cuando el almacén de llaves del dispositivo falló
+.storage-error {
+  margin: 8px 0;
+  color: var(--ion-color-danger);
+  font-size: 0.9rem;
+}
+
 // Barra de servicios web: estado de la sincronización + botones
 .sync-bar {
   display: flex;

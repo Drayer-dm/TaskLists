@@ -1,7 +1,7 @@
 import { $, expect } from '@wdio/globals';
 
 import { adb, sessionUdid } from '../helpers/adb';
-import { registerAndLogin } from '../helpers/auth';
+import { loginWithTestAccount } from '../helpers/auth';
 import { switchToWebview } from '../helpers/context';
 import { filaTarea, llenarYAgregar, responderExplicacion } from '../helpers/tareas';
 
@@ -29,7 +29,7 @@ describe('Sin conexión', () => {
 
   it('guarda la tarea en local sin red y la sincroniza al volver la conexión', async () => {
     await switchToWebview();
-    await registerAndLogin();
+    await loginWithTestAccount();
 
     // Primera sincronización con red
     const estado = $('app-sync-status');

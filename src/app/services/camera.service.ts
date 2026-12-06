@@ -2,6 +2,7 @@ import { inject, Injectable, InjectionToken } from '@angular/core';
 import type { CameraPlugin, MediaResult, TakePhotoOptions } from '@capacitor/camera';
 import { Camera } from '@capacitor/camera';
 import { Capacitor } from '@capacitor/core';
+import { Filesystem } from '@capacitor/filesystem';
 
 import { isImageDataUrl } from '../task.model';
 
@@ -19,6 +20,23 @@ export const CAMERA = new InjectionToken<CameraApi>('Camera', {
     checkPermissions: () => Camera.checkPermissions(),
     requestPermissions: (permissions) => Camera.requestPermissions(permissions),
   }),
+});
+
+/**
+ * Borra el archivo temporal que dejó la cámara (JPEG sin cifrar en la caché privada de la app).
+ * En las pruebas se reemplaza. Nunca lanza: si no se puede borrar, la foto ya está guardada cifrada.
+ */
+export type TempFileRemover = (uri: string) => Promise<void>;
+
+export const TEMP_FILE_REMOVER = new InjectionToken<TempFileRemover>('TempFileRemover', {
+  providedIn: 'root',
+  factory: () => async (uri) => {
+    try {
+      await Filesystem.deleteFile({ path: uri });
+    } catch {
+      // Ya no existe o no se pudo borrar: no es un error para el usuario
+    }
+  },
 });
 
 /** Convierte la foto (ruta o data URL) en un JPEG chico. En las pruebas se reemplaza. */
@@ -79,6 +97,11 @@ export type PhotoResult =
   | { status: 'denied' }
   | { status: 'error'; message: string };
 
+/** Solo se borran rutas de archivo del propio teléfono (/ruta o file://), nunca content:// ni http */
+function isLocalFilePath(uri: string | undefined): uri is string {
+  return typeof uri === 'string' && (uri.startsWith('/') || uri.startsWith('file://'));
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -93,6 +116,7 @@ export class CameraService {
   private readonly camera = inject(CAMERA);
   private readonly compress = inject(IMAGE_COMPRESSOR);
   private readonly rationale = inject(PermissionRationaleService);
+  private readonly removeTempFile = inject(TEMP_FILE_REMOVER);
 
   async takePhoto(): Promise<PhotoResult> {
     const permission = await this.ensurePermission();
@@ -131,6 +155,10 @@ export class CameraService {
       // Libera la memoria del archivo temporal del navegador
       if (result.webPath?.startsWith('blob:')) {
         URL.revokeObjectURL(result.webPath);
+      }
+      // En el teléfono el plugin deja el JPEG sin cifrar en la caché de la app: se borra al terminar
+      if (Capacitor.isNativePlatform() && isLocalFilePath(result.uri)) {
+        await this.removeTempFile(result.uri);
       }
     }
   }

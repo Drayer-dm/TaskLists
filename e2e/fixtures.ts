@@ -1,19 +1,26 @@
-import type { Locator, Page } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { expect, test as base } from '@playwright/test';
-import { pbkdf2Sync } from 'node:crypto';
 
 /*
  * Base común de las pruebas e2e.
  * - Las APIs de terceros (DummyJSON y Open-Meteo) se simulan con context.route:
  *   las pruebas no dependen de internet y siempre reciben lo mismo.
  *   (Una prueba puede reemplazarlas con page.route para simular fallas.)
- * - La API propia SÍ es real: playwright.config.ts la levanta con `node api/server.mjs`.
+ * - La API propia SÍ es real: playwright.config.ts la levanta con `node api/server.mjs --demo`, junto con el
+ *   emulador de Firebase Auth. Nunca se usa el proyecto real.
  */
 
 export const PASSWORD = 'clave-segura-123';
 
-/** API propia de sincronización (la misma URL que usa environment.ts) */
-export const API_URL = 'http://localhost:3000/api';
+/** API propia de sincronización en modo demo (la misma URL que fija src/environments/environment.e2e.ts) */
+export const API_URL = 'http://localhost:3100/api';
+
+/** Origen de la app en las pruebas (ng serve --configuration e2e) */
+export const APP_ORIGIN = 'http://localhost:4300';
+
+/** Emulador de Firebase Auth: se crean y borran usuarios por su API REST (la clave demo no es un secreto) */
+const EMULATOR = 'http://127.0.0.1:9099';
+const EMULATOR_KEY = 'demo-api-key';
 
 /** Respuesta CORS: el navegador exige este encabezado en respuestas de otro dominio */
 export const CORS = { 'Access-Control-Allow-Origin': '*' };
@@ -59,32 +66,62 @@ export async function locationPermissionNotDecided(page: Page): Promise<void> {
   });
 }
 
-/** Usuario único por prueba (las pruebas corren en paralelo contra la misma API) */
-export function uniqueUser(): string {
-  return `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+/** Correo único por prueba (las pruebas corren en paralelo contra el mismo emulador) */
+export function uniqueEmail(): string {
+  return `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}@example.com`;
 }
 
-/** Llave que la app deriva de la contraseña (PBKDF2), para consultar la API desde la prueba */
-export function syncKey(username: string, password = PASSWORD): string {
-  return pbkdf2Sync(password, `tasklist-sync:${username}`, 100_000, 32, 'sha256').toString('base64');
+/** Crea una cuenta en el emulador por REST (sin pasar por la app) y devuelve su ID token y su uid */
+export async function createEmulatorUser(
+  request: APIRequestContext,
+  email = uniqueEmail(),
+  password = PASSWORD,
+): Promise<{ email: string; idToken: string; uid: string }> {
+  const response = await request.post(
+    `${EMULATOR}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=${EMULATOR_KEY}`,
+    {
+      data: { email, password, returnSecureToken: true },
+    },
+  );
+  expect(response.status(), 'El emulador de Firebase Auth debe estar en marcha').toBe(200);
+  const body = (await response.json()) as { idToken: string; localId: string };
+  return { email, idToken: body.idToken, uid: body.localId };
 }
 
-/** Crea la cuenta desde la pantalla de login y espera la lista de tareas */
-export async function register(page: Page, username = uniqueUser(), password = PASSWORD): Promise<string> {
+/** ID token de un usuario que ya existe en el emulador (inicio de sesión por REST) */
+export async function emulatorIdToken(request: APIRequestContext, email: string, password = PASSWORD): Promise<string> {
+  const response = await request.post(
+    `${EMULATOR}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${EMULATOR_KEY}`,
+    { data: { email, password, returnSecureToken: true } },
+  );
+  expect(response.status()).toBe(200);
+  return ((await response.json()) as { idToken: string }).idToken;
+}
+
+/** Marca la casilla obligatoria "He leído y acepto la política de privacidad y las condiciones de uso" */
+export async function acceptPolicy(page: Page): Promise<void> {
+  const checkbox = page.locator('ion-checkbox[name="consent"]');
+  await checkbox.click();
+  await expect(checkbox).toHaveClass(/checkbox-checked/);
+}
+
+/** Crea la cuenta desde la pantalla de login y espera la lista de tareas. Devuelve el correo. */
+export async function register(page: Page, email = uniqueEmail(), password = PASSWORD): Promise<string> {
   await page.goto('/login');
   await page.locator('ion-segment-button[value="register"]').click();
-  await page.locator('ion-input[name="username"] input').fill(username);
+  await page.locator('ion-input[name="email"] input').fill(email);
   await page.locator('ion-input[name="password"] input').fill(password);
   await page.locator('ion-input[name="confirm"] input').fill(password);
+  await acceptPolicy(page);
   await page.locator('ion-button.submit').click();
   await expect(page).toHaveURL(/\/home$/);
-  return username;
+  return email;
 }
 
 /** Inicia sesión con una cuenta existente */
-export async function login(page: Page, username: string, password = PASSWORD): Promise<void> {
+export async function login(page: Page, email: string, password = PASSWORD): Promise<void> {
   await page.goto('/login');
-  await page.locator('ion-input[name="username"] input').fill(username);
+  await page.locator('ion-input[name="email"] input').fill(email);
   await page.locator('ion-input[name="password"] input').fill(password);
   await page.locator('ion-button.submit').click();
 }

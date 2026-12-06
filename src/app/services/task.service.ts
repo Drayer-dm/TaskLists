@@ -1,18 +1,20 @@
 import { inject, Injectable, signal } from '@angular/core';
-import { Preferences } from '@capacitor/preferences';
 
 import { WeatherService } from '../api/weather.service';
 import type { Task, TaskDraft, TaskLocation } from '../task.model';
 import { isImageDataUrl, parseTasks, TASK_LIMITS, toStoredTask } from '../task.model';
 
 import { AuthService } from './auth.service';
+import type { EncryptedRead } from './encrypted-storage.service';
+import { EncryptedStorageService } from './encrypted-storage.service';
 import { LocationService } from './location.service';
 import { mergeTasks } from './merge-tasks';
+// Las tareas se guardan en una lista por usuario, con su uid de Firebase ("tareas:v2:<uid>"; el esquema
+// anterior, "tasks:<nombre>", se borra al arrancar). Las claves viven en user-data-keys.ts.
+import { deletedKey, tasksKey } from './user-data-keys';
 
-// Claves con las que se guardan las tareas: una lista por usuario ("tasks:ana", "tasks:pedro")
-const TASKS_PREFIX = 'tasks:';
-// Ids borrados que aún no se informan al servidor
-const DELETED_PREFIX = 'tasks-deleted:';
+// Espera antes de reintentar la carga cuando el almacén de llaves falló
+const RETRY_MS = 5000;
 
 // Tareas que se muestran la primera vez.
 // updatedAt = 1970: cualquier edición real (de este u otro dispositivo) gana al sincronizar.
@@ -48,13 +50,8 @@ function cleanTexts(
   return { title: cleanTitle, description: cleanDescription };
 }
 
-function parseIds(value: string | null): number[] {
-  try {
-    const ids: unknown = value ? JSON.parse(value) : [];
-    return Array.isArray(ids) ? ids.filter((id): id is number => typeof id === 'number') : [];
-  } catch {
-    return [];
-  }
+function parseIds(ids: unknown): number[] {
+  return Array.isArray(ids) ? ids.filter((id): id is number => typeof id === 'number') : [];
 }
 
 /* Servicio de tareas (patrón Repository)
@@ -65,6 +62,8 @@ function parseIds(value: string | null): number[] {
 @Injectable({ providedIn: 'root' })
 export class TaskService {
   private readonly auth = inject(AuthService);
+  // Las dos listas se guardan cifradas (AES-GCM): este servicio ya no toca Preferences
+  private readonly storage = inject(EncryptedStorageService);
   // GPS: lo usa add() para guardar dónde se creó cada tarea
   private readonly locationService = inject(LocationService);
   // API del clima: dato adicional de cada tarea
@@ -78,18 +77,39 @@ export class TaskService {
   private readonly changeCount = signal(0);
   readonly changes = this.changeCount.asReadonly();
 
+  /**
+   * true mientras no se pudo abrir el almacén de llaves del dispositivo (fallo del Keystore). Con esto las
+   * tareas guardadas siguen intactas pero no se leen: se bloquea todo guardado y toda mezcla con el servidor
+   * para no sobrescribirlas, y se reintenta la carga. La interfaz lo usa para avisar.
+   */
+  private readonly storageErrorSignal = signal(false);
+  readonly storageError = this.storageErrorSignal.asReadonly();
+
   private deleted: number[] = [];
   private loadedUser: string | null = null;
   private loading: Promise<void> = Promise.resolve();
+  private reading = false;
+  private retryTimer?: ReturnType<typeof setTimeout>;
 
-  /** Carga las tareas del usuario con sesión. Si es el mismo usuario, reutiliza la carga anterior. */
+  constructor() {
+    // Al eliminar la cuenta, la lista en memoria se vacía en cuanto se borran los datos del teléfono
+    this.auth.addDeleteAccountHooks({ afterLocalDataRemoved: () => this.clear() });
+  }
+
+  /**
+   * Carga las tareas del usuario con sesión. Si es el mismo usuario, reutiliza la carga anterior,
+   * salvo que el almacén de llaves haya fallado: entonces cada llamada la vuelve a intentar.
+   */
   load(): Promise<void> {
-    const user = this.auth.user();
+    const user = this.auth.user()?.uid ?? null;
     if (user !== this.loadedUser) {
       this.loadedUser = user;
       this.deleted = [];
       this.store.set([]);
+      this.resetStorageError();
       this.loading = user ? this.readFromStorage(user) : Promise.resolve();
+    } else if (user && this.storageErrorSignal() && !this.reading) {
+      this.loading = this.readFromStorage(user);
     }
     return this.loading;
   }
@@ -99,11 +119,15 @@ export class TaskService {
     this.loadedUser = null;
     this.deleted = [];
     this.store.set([]);
+    this.resetStorageError();
     this.loading = Promise.resolve();
   }
 
   async add(title: string, description: string, photo?: string): Promise<boolean> {
     await this.load();
+    if (this.storageErrorSignal()) {
+      return false; // el almacén no está disponible: no se agrega nada que luego se pierda
+    }
     const texts = cleanTexts(title, description);
     if (!texts) {
       return false;
@@ -132,6 +156,9 @@ export class TaskService {
 
   async update(id: number, title: string, description: string): Promise<boolean> {
     await this.load();
+    if (this.storageErrorSignal()) {
+      return false;
+    }
     const texts = cleanTexts(title, description);
     if (!texts) {
       return false;
@@ -145,7 +172,7 @@ export class TaskService {
   /** Adjunta (o quita, con null) la foto de una tarea. La foto no se sincroniza. */
   async setPhoto(id: number, photo: string | null): Promise<void> {
     await this.load();
-    if (photo !== null && !isImageDataUrl(photo)) {
+    if (this.storageErrorSignal() || (photo !== null && !isImageDataUrl(photo))) {
       return;
     }
     this.store.update((tasks) =>
@@ -162,6 +189,9 @@ export class TaskService {
 
   async remove(id: number): Promise<void> {
     await this.load();
+    if (this.storageErrorSignal()) {
+      return;
+    }
     this.store.update((tasks) => tasks.filter((task) => task.id !== id));
     // Se recuerda el id para borrarla también del servidor
     this.deleted = [...this.deleted, id];
@@ -171,6 +201,9 @@ export class TaskService {
   /** Agrega tareas importadas desde una API. Salta las ya importadas. Devuelve cuántas agregó. */
   async importDrafts(drafts: readonly TaskDraft[]): Promise<number> {
     await this.load();
+    if (this.storageErrorSignal()) {
+      return 0;
+    }
     const imported = new Set(this.store().map((task) => task.externalId));
     const now = new Date();
     let id = this.nextId();
@@ -204,6 +237,9 @@ export class TaskService {
   /** Mezcla lo que llegó del servidor con lo local y lo guarda */
   async applyRemote(remote: readonly Task[], remoteDeleted: readonly number[]): Promise<void> {
     await this.load();
+    if (this.storageErrorSignal()) {
+      return; // la lista en memoria está vacía por el fallo, no por el usuario: no se mezcla ni se guarda
+    }
     const deleted = new Set([...this.deleted, ...remoteDeleted]);
     this.store.set(mergeTasks(this.store(), remote, deleted));
     await this.save();
@@ -216,6 +252,9 @@ export class TaskService {
 
   /** El servidor ya recibió estos borrados: se olvidan */
   async acknowledgeDeleted(ids: readonly number[]): Promise<void> {
+    if (this.storageErrorSignal()) {
+      return;
+    }
     this.deleted = this.deleted.filter((id) => !ids.includes(id));
     await this.save();
   }
@@ -234,27 +273,62 @@ export class TaskService {
   }
 
   private async readFromStorage(user: string): Promise<void> {
-    const [{ value }, { value: deleted }] = await Promise.all([
-      Preferences.get({ key: TASKS_PREFIX + user }),
-      Preferences.get({ key: DELETED_PREFIX + user }),
-    ]);
-    if (user !== this.loadedUser) {
-      return; // se cambió de usuario mientras se leía
+    this.reading = true;
+    try {
+      const [tasks, deleted] = await Promise.all([
+        this.storage.getJson(user, tasksKey(user)),
+        this.storage.getJson(user, deletedKey(user)),
+      ]);
+      if (user !== this.loadedUser) {
+        return; // se cambió de usuario mientras se leía
+      }
+      if (tasks.state === 'unavailable' || deleted.state === 'unavailable') {
+        // No es "dañado": el Keystore falló. No se da al usuario por cargado (la lista vacía de memoria
+        // no es la suya) y nada se guarda hasta que la lectura funcione.
+        this.storageErrorSignal.set(true);
+        this.scheduleRetry(user);
+        return;
+      }
+      this.resetStorageError();
+      this.applyRead(tasks, deleted);
+    } finally {
+      this.reading = false;
     }
-    this.deleted = parseIds(deleted);
-    // null = nunca se guardó nada (primera vez) → tareas de ejemplo.
-    // "[]" = el usuario borró todas → se respeta la lista vacía.
-    if (value === null) {
+  }
+
+  private scheduleRetry(user: string): void {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      if (this.loadedUser === user && this.storageErrorSignal()) {
+        void this.load();
+      }
+    }, RETRY_MS);
+  }
+
+  private resetStorageError(): void {
+    clearTimeout(this.retryTimer);
+    this.storageErrorSignal.set(false);
+  }
+
+  private applyRead(
+    tasks: Exclude<EncryptedRead, { state: 'unavailable' }>,
+    deleted: Exclude<EncryptedRead, { state: 'unavailable' }>,
+  ): void {
+    // Borrados dañados o ausentes: lista vacía (el servidor los vuelve a informar)
+    this.deleted = deleted.state === 'ok' ? parseIds(deleted.value) : [];
+    // empty = nunca se guardó nada (primera vez) → tareas de ejemplo.
+    // [] = el usuario borró todas → se respeta la lista vacía.
+    if (tasks.state === 'empty') {
       this.store.set(exampleTasks());
       return;
     }
-    try {
-      // parseTasks valida cada tarea (las fechas vuelven a ser Date)
-      this.store.set(parseTasks(JSON.parse(value)));
-    } catch {
-      // Datos dañados (JSON inválido): se parte con la lista vacía en vez de romper la app
+    if (tasks.state === 'corrupt') {
+      // Datos dañados (manipulados o sin llave): se parte con la lista vacía en vez de romper la app
       this.store.set([]);
+      return;
     }
+    // parseTasks valida cada tarea (las fechas vuelven a ser Date)
+    this.store.set(parseTasks(tasks.value));
   }
 
   /** Guarda y avisa que hubo un cambio local (para sincronizarlo) */
@@ -265,13 +339,17 @@ export class TaskService {
 
   private async save(): Promise<void> {
     const user = this.loadedUser;
-    if (!user) {
+    if (!user || this.storageErrorSignal()) {
       return;
     }
     // toStoredTask convierte cada Date en texto ("2026-11-17T12:00:00.000Z")
     await Promise.all([
-      Preferences.set({ key: TASKS_PREFIX + user, value: JSON.stringify(this.store().map((t) => toStoredTask(t))) }),
-      Preferences.set({ key: DELETED_PREFIX + user, value: JSON.stringify(this.deleted) }),
+      this.storage.setJson(
+        user,
+        tasksKey(user),
+        this.store().map((t) => toStoredTask(t)),
+      ),
+      this.storage.setJson(user, deletedKey(user), this.deleted),
     ]);
   }
 

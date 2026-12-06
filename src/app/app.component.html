@@ -18,7 +18,7 @@
         <ion-footer class="ion-no-border">
           <div class="account">
             <app-section-label>Sesión</app-section-label>
-            <p class="user">{{ user }}</p>
+            <p class="user">{{ user.email }}</p>
             <ion-menu-toggle [autoHide]="false">
               <ion-button fill="outline" color="medium" size="small" (click)="logout()">
                 <ion-icon slot="start" [icon]="logoutIcon" aria-hidden="true" />

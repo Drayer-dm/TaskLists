@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { IonButtons, IonContent, IonHeader, IonMenuButton, IonTitle, IonToolbar } from '@ionic/angular';
 
 import { ChipComponent } from '../ui/atoms';
@@ -28,6 +29,7 @@ import { ARCHITECTURE, ARCHITECTURE_INTRO, LEAD, PATTERNS, PATTERNS_INTRO, STACK
     BoardHeaderComponent,
     InfoSectionComponent,
     ChipComponent,
+    RouterLink,
   ],
   templateUrl: 'about.page.html',
   styleUrl: 'about.page.scss',
