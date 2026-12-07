@@ -338,11 +338,25 @@ Plan aprobado por el usuario (decisiones en la sección 4). Todo lo de abajo est
     - **2026-12-06, entregables generados** (fuera del repo, en `D:\ionic\prueba\EVA_02_Duran_Drayer\`):
       - `EVU3_DURAN_DRAYER.docx` y `.pdf`: 7 páginas (portada + 6), con el alumno ya puesto en `informe\portada.json`. El logo sigue de marcador: el usuario puede poner la ruta de la imagen en `"logo"` y regenerar.
       - `EVU3_DURAN_DRAYER_codigo.rar`: 257 archivos y 1,42 MB, a partir de `git ls-files -co --exclude-standard` (`Rar.exe a -m5 -scfl`). Sin `.env`, `certs/`, `node_modules` ni logs, y sin secretos de `.env` (comprobado).
+    - **Logo del IPSS en la portada:** el usuario pasó la imagen, convertida a `informe\logo-ipss.png` con el Chromium de Playwright, a 7 cm de ancho. Siguen siendo 7 páginas.
+    - **Commit `4cefc58`** ("Completa la U3: Firebase Auth, cifrado, políticas, auditorías y emuladores"), 115 archivos, sin push. Antes se comprobó que no entraban secretos ni nombres.
+    - **Refuerzos del 2026-12-06 por la tarde:**
+      - **Android Studio Profiler: HECHO.** Al principio se quedaba en "Loading" porque el agente `perfd` no se desplegaba contra un emulador colgado y no se reintentaba. Se resolvió reiniciando Android Studio y arrancando el emulador desde su Device Manager. Hay captura de "View Live Telemetry" en el Pixel 4 (`docs/u3/capturas/fase5-profiler-telemetria-api30.png`, Figura 2 del informe): memoria estable en ~182 MB y picos de CPU por toque.
+      - **Prueba de cámara en Appium: HECHA, pasa en los 3 emuladores** (`camara.e2e.ts` + `helpers/camara.ts`).
+        - La prueba pulsa "Wait" ante "System UI isn't responding" y repite el obturador si no surte efecto.
+        - El Pixel 4 usa la cámara trasera `emulated`, porque `virtualscene` falla en Android 11 (P8); actualizado en `config.ini` y en la matriz.
+        - **Verifica D12 en el dispositivo:** `run-as … find cache files -iname *.jp*g` no devuelve nada.
+        - La bitácora tiene 20 casos (D1-D12, P1-P8).
+      - Con Android Studio abierto, los emuladores lanzados por `arrancar.mjs` se colgaron dos veces (adb "offline" o "authorizing" y la CPU casi parada). Arrancado desde el Device Manager de Android Studio (Cold Boot), sí funcionó. `arrancar.mjs` ahora espera al gestor de paquetes antes de instalar.
+      - **Entregables regenerados el 2026-12-07** (en `D:\ionic\prueba\EVA_02_Duran_Drayer\`):
+        - `.docx` y `.pdf` con 7 páginas (portada + 6), con el logo y la Figura 2;
+        - `.rar` con 259 archivos y 1,58 MB.
+        - Antes se comprobó que no hubiera secretos de `.env` (0 coincidencias en 259 archivos), archivos sensibles ni nombres de la profesora.
+        - `npm run lint` y `npm run test:scripts` (19/19) en verde.
     - **PENDIENTE (lo hace el usuario o lo pide):**
-      1. Abrir el `.docx` en Word y comprobar que siguen siendo 6 páginas más la portada (el recuento es el de LibreOffice). Logo opcional.
+      1. Abrir el `.docx` en Word y comprobar que siguen siendo 6 páginas más la portada (el recuento es el de LibreOffice).
       2. Borrar en la consola de Firebase las cuentas huérfanas `e2e+…@example.com`.
-      3. Opcional: comprobar D12 (la foto temporal) en un emulador, tomando una foto. Ya lo cubren las pruebas unitarias.
-      4. **Commit** de todo, cuando el usuario lo pida. Antes, buscar con `git grep -i` los apellidos de la profesora.
+      3. **Commit** de los cambios de cámara, Profiler y documentación, cuando el usuario lo pida. Antes, buscar con `git grep -i` los apellidos de la profesora.
   - **(Histórico) En curso, tres programadores en paralelo y sin archivos en común:**
     1. **Políticas:** reanudado para terminar lo que quedó cortado.
     2. **Auditoría** (`scripts/auditoria/` + `docs/u3/auditoria/` + `auditoria-salida/`, ignorado por git):

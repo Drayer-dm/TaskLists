@@ -80,7 +80,7 @@ Qué hace `wdio.conf.ts` solo:
 | `gps.e2e.ts`              | Ubicación simulada (Santiago), explicación de la app, permiso nativo "mientras se usa", la tarea muestra la ubicación.       |
 | `permiso-denegado.e2e.ts` | Explicación de la app, permiso nativo "Denegar", la tarea se crea sin ubicación.                                             |
 | `sin-conexion.e2e.ts`     | Sin red (`svc wifi/data disable`) la tarea queda en local; al volver la red, "Sincronizado".                                 |
-| `camara.e2e.ts`           | `it.skip` (ver "Qué falta").                                                                                                 |
+| `camara.e2e.ts`           | Cámara del sistema (permisos, obturador y confirmación), foto adjunta en la tarea y sin JPEG original en la app (D12).       |
 
 ## Helpers (`helpers/`)
 
@@ -96,9 +96,10 @@ Qué hace `wdio.conf.ts` solo:
 
 ## Qué falta
 
-- **Cámara**: la app de cámara del sistema cambia de interfaz según la versión de Android; hay que mapear cada una.
-- Verificar los `resource-id` de los permisos en Android 17 (API 37); hoy se suponen iguales a los de Android 11-14.
-- Dejar listos los WebView de la API 34 y la API 30 (actualizar a 119 o más).
+- La cámara `virtualscene` del emulador de Android 11 falla al disparar ("CameraDevice was already closed"): el Pixel 4
+  usa la trasera `emulated` (bitácora P8). Si se recrea el AVD con `npm run emu:crear`, la matriz ya lo aplica.
+- Con el emulador recién arrancado y saturado aparecen avisos de "System UI isn't responding": los helpers pulsan
+  "Wait" (`esperarSiNoResponde`), pero conviene dejar que la carga baje antes de una batería larga.
 - `sin-conexion.e2e.ts` es la prueba más frágil: depende de que el emulador informe bien el corte de red. Si falla de
   forma intermitente, pasarla a `describe.skip`.
 - Página de permisos (`/permisos`) y segunda denegación ("Denegar y no volver a preguntar"): sin cubrir.

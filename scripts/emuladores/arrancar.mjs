@@ -73,8 +73,25 @@ async function main() {
   console.log('Pantalla desbloqueada y túnel listo: tcp:3443 -> API del PC.');
 
   if (opciones['instalar-apk']) {
+    // sys.boot_completed=1 no garantiza que el gestor de paquetes ya responda ("Can't find service:
+    // package" e install colgado justo después del arranque): se espera a que conteste.
+    const inicioPm = Date.now();
+    while (Date.now() - inicioPm < 120_000) {
+      try {
+        if (ejecutar(adb, ['shell', 'pm', 'path', 'android'], { timeout: 8000 }).includes('package:')) break;
+      } catch {
+        // aún no responde: se reintenta
+      }
+      await dormir(3000);
+    }
     console.log('Instalando el APK...');
-    console.log(ejecutar(adb, ['install', '-r', APK], { timeout: 240000 }).trim());
+    try {
+      console.log(ejecutar(adb, ['install', '-r', APK], { timeout: 240000 }).trim());
+    } catch (error) {
+      console.log(`La instalación falló (${error.message.split('\n')[0]}); se reintenta una vez...`);
+      await dormir(10000);
+      console.log(ejecutar(adb, ['install', '-r', APK], { timeout: 240000 }).trim());
+    }
   }
   console.log(`Listo en ${((Date.now() - inicio) / 1000).toFixed(1)} s. Para apagarlo: adb emu kill`);
 }

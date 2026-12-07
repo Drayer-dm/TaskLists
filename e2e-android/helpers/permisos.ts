@@ -61,16 +61,34 @@ function selectores(boton: BotonPermiso): string[] {
 }
 
 /**
+ * Aviso del sistema "X isn't responding" (ANR: Close app / Wait). Con el emulador saturado tras un arranque en
+ * frío puede tapar el diálogo de permiso (bitácora P8): se pulsa "Wait" y se sigue esperando.
+ */
+export const AVISO_NO_RESPONDE = 'android=new UiSelector().resourceId("android:id/aerr_wait")';
+
+/** Pulsa "Wait" si hay un aviso de "no responde" en pantalla. Devuelve si lo había. Requiere contexto nativo. */
+export async function esperarSiNoResponde(): Promise<boolean> {
+  const esperar = $(AVISO_NO_RESPONDE);
+  if (await esperar.isDisplayed().catch(() => false)) {
+    await esperar.click().catch(() => undefined);
+    console.log('[permisos] aviso de "no responde" del sistema: se pulsa "Wait"');
+    return true;
+  }
+  return false;
+}
+
+/**
  * Responde al diálogo de permiso que esté en pantalla y vuelve al WebView.
  * Falla con un mensaje claro si el diálogo no aparece en `timeout` ms.
  */
-export async function responderPermiso(respuesta: RespuestaPermiso, timeout = 20_000): Promise<void> {
+export async function responderPermiso(respuesta: RespuestaPermiso, timeout = 60_000): Promise<void> {
   await switchToNative();
   try {
     const candidatos = selectores(BOTONES[respuesta]);
     let boton: ChainablePromiseElement | undefined;
     await driver.waitUntil(
       async () => {
+        if (await esperarSiNoResponde()) return false;
         for (const selector of candidatos) {
           const elemento = $(selector);
           if (await elemento.isDisplayed().catch(() => false)) {

@@ -62,7 +62,7 @@ Cada caso se anota en el momento con síntoma, herramienta, causa verificada, so
 - *Síntoma y causa:* un fallo pasajero del Keystore podía borrar las tareas locales en el siguiente guardado, porque la lectura no distinguía ese fallo de la ausencia de datos.
 - *Solución y verificación:* el estado `unavailable` bloquea guardados y sincronización, reintenta cada 5 s y avisa en Home. Lo halló la revisión de código, no un emulador, y lo cubren pruebas unitarias.
 
-La bitácora del repositorio documenta 19 casos en total (D1-D12 y P1-P7); entre los no explicados aquí están la RAM del PC (D1), la sincronización tras un `PUT` cancelado (D6), los datos recreados tras eliminar la cuenta (D11) y una prueba intermitente (P4).
+La bitácora del repositorio documenta 20 casos en total (D1-D12 y P1-P8); entre los no explicados aquí están la RAM del PC (D1), la sincronización tras un `PUT` cancelado (D6), los datos recreados tras eliminar la cuenta (D11) y una prueba intermitente (P4).
 
 ### 3.3 Rendimiento
 
@@ -74,7 +74,9 @@ Con la RAM del PC agotada, el arranque del API 37 subió de 96 a 242 s (D1), por
 | `Tablet_API_34` | 1,1 – 7,0 | 95 | sin dato (solo 3 fotogramas) |
 | `Medium_Phone_API_37.0` | 1,5 – 2,0 | 108 | 12 % de 75 |
 
-Medido con `npm run perf:medir` (adb y CDP). Justo después de encender el emulador, los primeros arranques superan los 10 s que espera `am start -W` (la misma causa que P3), por eso se mide tras un calentamiento. El WebView usa unos 6 MB de memoria de JavaScript y unos 500 nodos del DOM.
+Medido con `npm run perf:medir` (adb y CDP). Justo después de encender el emulador, los primeros arranques superan los 10 s que espera `am start -W` (la misma causa que P3), por eso se mide tras un calentamiento. El WebView usa unos 6 MB de memoria de JavaScript y unos 500 nodos del DOM. El Android Studio Profiler (telemetría en vivo, Figura 2) lo confirma: memoria estable en unos 182 MB y picos breves de CPU en cada toque.
+
+[FIGURA 2: Android Studio Profiler sobre TaskList en el Pixel 4 (Android 11): CPU, memoria y toques en la pantalla]
 
 Lighthouse móvil dio 91 de rendimiento, 94 de accesibilidad, 100 en buenas prácticas y 82 en SEO. Un `viewport` que permite ampliar (WCAG 1.4.4), la meta descripción y un `robots.txt` válido subieron accesibilidad y SEO a 100. El rendimiento quedó en 96, dentro de la variación entre ejecuciones. Antes ya había compresión de fotos y carga perezosa de rutas.
 
@@ -88,7 +90,7 @@ Lighthouse móvil dio 91 de rendimiento, 94 de accesibilidad, 100 en buenas prá
 | API (servidor real) | `node:test` | 51 |
 | End-to-end web | Playwright, con el emulador de Firebase | 39 |
 | Scripts de emuladores | `node:test` | 19 |
-| En emulador | Appium, WebdriverIO y UiAutomator2 | 8 (+1 omitida) × 3 emuladores |
+| En emulador | Appium, WebdriverIO y UiAutomator2 | 9 × 3 emuladores |
 
 Usamos Vitest, que tiene la misma API que Jest y es el corredor oficial de Angular 22.
 
@@ -96,15 +98,15 @@ Usamos Vitest, que tiene la misma API que Jest y es el corredor oficial de Angul
 
 Appium cambia entre `NATIVE_APP` y `WEBVIEW`, porque los permisos son diálogos nativos y la interfaz es web, algo que Playwright no puede hacer. Los flujos son: inicio de sesión, registro con consentimiento y eliminación de la cuenta; tarea con GPS simulado (`adb emu geo fix`); permiso de ubicación denegado; y modo sin conexión (`svc wifi` y `svc data` desactivados), con sincronización al volver la red.
 
-La prueba de cámara está omitida (`it.skip`): abre la app de cámara del sistema, cuya interfaz cambia según la versión de Android, y hay que mapearla en cada API. Cada spec reinstala la app (`fullReset`), espera hasta 240 s al WebView, no escribe contraseñas en los logs y Appium escucha solo en 127.0.0.1.
+La prueba de cámara abre la cámara del sistema, dispara, confirma y comprueba la foto en la tarea y que el JPEG original sin cifrar no queda en la app (D12). En Android 11 la cámara virtual `virtualscene` fallaba al disparar (P8) y se usa la sintética `emulated`; la prueba también cierra los avisos de "no responde" del sistema saturado. Cada spec reinstala la app (`fullReset`), espera hasta 240 s al WebView, no escribe contraseñas en los logs y Appium escucha solo en 127.0.0.1.
 
 `npm run test:android` ejecuta los tres emuladores en serie. Al ponerlo a punto aparecieron P1 (selector ambiguo) y P2 (texto fuera de pantalla, que WebDriver lee vacío). En la batería final, P6 (WebdriverIO leía `.env` con dotenv, que no quita comillas, y la clave de Firebase llegaba inválida) y P7 (en la tableta el menú está siempre abierto y no hay botón de menú).
 
 | Emulador | Android / WebView | Resultado (duración con arranque) | Primer WebView en frío (s) |
 |---|---|---|---|
-| `Medium_Phone_API_37.0` | 17 / 145 | 8 aprobadas, 1 omitida (6 min 33 s) | 124,2 |
-| `Tablet_API_34` | 14 / 158 | 8 aprobadas, 1 omitida (7 min 35 s) | 101,1 |
-| `Pixel_4_API_30` | 11 / 139 | 8 aprobadas, 1 omitida (6 min 38 s) | 70,5 |
+| `Medium_Phone_API_37.0` | 17 / 145 | 8 aprobadas (6 min 33 s) + cámara | 124,2 |
+| `Tablet_API_34` | 14 / 158 | 8 aprobadas (7 min 35 s) + cámara | 101,1 |
+| `Pixel_4_API_30` | 11 / 139 | 8 aprobadas (6 min 38 s) + cámara | 70,5 |
 
 ## 5. Seguridad
 

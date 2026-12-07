@@ -34,7 +34,15 @@ export const MATRIZ = Object.freeze({
   Pixel_4_API_30: {
     device: 'pixel_4',
     imagen: 'system-images;android-30;google_apis_playstore;x86_64',
-    config: { ...COMUN, 'hw.lcd.width': '1080', 'hw.lcd.height': '2280', 'hw.lcd.density': '440' },
+    config: {
+      ...COMUN,
+      'hw.lcd.width': '1080',
+      'hw.lcd.height': '2280',
+      'hw.lcd.density': '440',
+      // En Android 11 la cámara "virtualscene" cierra el dispositivo al disparar ("CameraDevice was already
+      // closed", bitácora P8): la trasera usa la cámara sintética "emulated", con la que la prueba de cámara pasa.
+      'hw.camera.back': 'emulated',
+    },
   },
 });
 

@@ -9,14 +9,29 @@ import type { ChainablePromiseElement } from 'webdriverio';
 /** Qué hacer con la explicación previa de la app ("Permiso de ubicación") */
 export type ExplicacionPermiso = 'continuar' | 'ahora-no' | 'ninguna';
 
-/** Escribe título y descripción y toca "Agregar tarea" */
-export async function llenarYAgregar(titulo: string, descripcion: string): Promise<void> {
+/** Escribe título y descripción en el formulario, sin agregar la tarea */
+export async function llenarTarea(titulo: string, descripcion: string): Promise<void> {
   const campos = await $$('app-home ion-input');
   await campos[0].$('input').setValue(titulo);
   await campos[1].$('input').setValue(descripcion);
+}
+
+/** Toca "Agregar tarea" */
+export async function agregarTarea(): Promise<void> {
   const agregar = $('app-home ion-button.add-button');
   await agregar.waitForClickable({ timeout: 10_000 });
   await agregar.click();
+}
+
+/** Escribe título y descripción y toca "Agregar tarea" */
+export async function llenarYAgregar(titulo: string, descripcion: string): Promise<void> {
+  await llenarTarea(titulo, descripcion);
+  await agregarTarea();
+}
+
+/** Botón "Tomar foto" del formulario (tarea nueva) */
+export function botonTomarFoto(): ChainablePromiseElement {
+  return $('app-home ion-button.photo-button');
 }
 
 /** Botón de la ventana de explicación de la app (ion-alert.task-alert) */

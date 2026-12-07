@@ -152,7 +152,7 @@ Herramienta común de la fase 1: el WebView de la app se inspecciona desde el PC
 - Herramienta: revisión de seguridad final y pruebas unitarias.
 - Causa: `@capacitor/camera` deja en la caché de la app el JPEG que devuelve en `uri`. La app nunca lo borraba, aunque la política dice que las fotos van cifradas.
 - Solución: tras comprimir la foto, la app borra ese archivo con `deleteFile` de `@capacitor/filesystem`. Lo hace también si la foto no es válida.
-- Verificación: pruebas unitarias. `[PENDIENTE: comprobación en el emulador con adb shell run-as io.ionic.starter ls -lR cache files]`
+- Verificación: pruebas unitarias y, en el dispositivo, la propia `camara.e2e.ts`. Tras adjuntar la foto, ejecuta `adb shell run-as io.ionic.starter find cache files -iname "*.jp*g"` y exige que no devuelva nada. Pasa en los 3 emuladores (2026-12-06). Si `run-as` fallara, la prueba daría error: el resultado vacío es fiable.
 - Evidencia: no aplica, sin emulador.
 - Impacto: seguridad.
 
@@ -225,6 +225,18 @@ Son fallos de las propias pruebas, no de la app, encontrados al ejecutarlas por 
 - Solución: el helper pulsa el botón de menú solo si está visible y, si no, va directo a la entrada "Privacidad, permisos y condiciones" del menú ya abierto.
 - Verificación: la tableta, repetida con el arreglo, pasa 8/8 más la cámara omitida (7 min 35 s), incluida la eliminación de la cuenta desde la interfaz.
 - Lección: probar en dos tamaños de pantalla detecta supuestos de diseño que en un solo emulador pasarían desapercibidos.
+
+### P8. Prueba de cámara: el obturador no hace la foto en el API 30 (y avisos de "no responde")
+- Fecha / emulador: 2026-12-06 · `Pixel_4_API_30` (cámara trasera `virtualscene`), arrancado desde el Device Manager de Android Studio
+- Síntoma: la nueva `camara.e2e.ts` abre la cámara del sistema (`com.android.camera2`), acepta los permisos y pulsa el obturador, pero la cámara no pasa a la confirmación y la prueba falla con "pantalla no reconocida". El helper guarda la pantalla en `e2e-android/logs/camara-30-<paso>.xml`. Con 3 disparos pasa lo mismo.
+- Herramienta: el XML de la jerarquía de la pantalla (el obturador sigue visible y no aparece `done_button`) y Logcat.
+- Causa: Logcat muestra `CAM_CommandExecutor: java.lang.IllegalStateException: CameraDevice was already closed` en cada disparo. La HAL de la cámara virtual del emulador cierra el dispositivo al capturar. Es un problema del emulador, no de la app ni de la prueba.
+- Solución aplicada a la prueba: el helper repite el disparo si el obturador sigue visible 6 s después (hasta 3 veces), porque tras un arranque en frío el primer toque puede no surtir efecto.
+- Segunda causa, en el API 37 y el 34: con el sistema saturado tras un arranque en frío (carga 12-23), aparece "System UI isn't responding" y tapa el diálogo de permiso. `helpers/permisos.ts` (`esperarSiNoResponde`) y la tabla de pantallas de `helpers/camara.ts` pulsan "Wait" (`android:id/aerr_wait`) y siguen. La spec guarda la pantalla nativa al fallar (`camara-fallo-api<N>.xml`).
+- Solución en el API 30: la cámara trasera del Pixel 4 pasa de `virtualscene` a la sintética `emulated` (en `config.ini` y en la matriz de `scripts/emuladores/lib.mjs`; `crear-avds --comprobar` da OK).
+- Verificación (2026-12-06): `camara.e2e.ts` pasa en los 3 emuladores (API 37 en 23 s, API 34 en 2 min 6 s tras dos avisos de "no responde", API 30 con `emulated` en 1 min 34 s). La prueba comprueba también D12.
+- Nota sobre el Android Studio Profiler: al principio se quedaba en "Loading" sin desplegar su agente (`/data/local/tmp/perfd`). El registro de Android Studio mostraba "Error when trying to spawn Transport" (operation timed out) contra un emulador colgado, y Android Studio no lo reintentó. Al reiniciar Android Studio y arrancar el emulador desde su Device Manager, el agente se desplegó y "View Live Telemetry" funcionó (`capturas/fase5-profiler-telemetria-api30.png`).
+- Lección: con Android Studio abierto, los emuladores lanzados por fuera (`arrancar.mjs`/Appium) se colgaron dos veces (adb "offline" o "authorizing" y CPU casi parada); conviene arrancarlos desde Android Studio o tenerlo cerrado. Tras forzar el cierre de un emulador quedan `*.lock` en la carpeta del AVD que hay que borrar.
 
 ### Pendientes de la fase 1
 - H3: observado en Android 11 (D7) y en Android 14 (`Tablet_API_34`, WebView 113): en los dos sale el aviso y, tras actualizar el WebView, la app arranca.
